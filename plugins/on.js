@@ -3,8 +3,8 @@
 
 import fetch from 'node-fetch'
 
-const welcomeImage = 'https://pomf2.lain.la/f/83fjjuya.jpg'
-const goodbyeImage = 'https://pomf2.lain.la/f/83fjjuya.jpg'
+const welcomeImage = 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/uploads/1795901086259_arthur_1795901086259.jpg'
+const goodbyeImage = 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/uploads/1795901086259_arthur_1795901086259.jpg'
 const audioUrl = 'https://file.garden/aauvg01sjleV_ic1/%D8%AA%D8%B1%D8%AD%D9%8A%D8%A8.opus'
 
 async function fetchBufferSafe(url, timeoutMs = 15000) {
