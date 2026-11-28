@@ -426,5 +426,4 @@ export async function uploadMediaSmart(input, options = {}) {
     }
 }
 
-export { uploadToGitHubRepo }
 export default { uploadMediaSmart, uploadToGitHubRepo }

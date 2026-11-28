@@ -1,8 +1,8 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ اختبار مباشر لرفع GitHub وعرض أي خطأ في الواتساب
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ نسخة مقاومة لأخطاء الاستيراد وترد في الواتساب
 
-import fetch from 'node-fetch'
-import { uploadMediaSmart } from '../core/imageUploader.js'
+import fs from 'fs'
+import path from 'path'
 
 const MIME_EXT = {
     'image/jpeg': 'jpg',
@@ -16,6 +16,50 @@ const MIME_EXT = {
     'audio/mpeg': 'mp3',
     'audio/ogg': 'ogg',
     'application/pdf': 'pdf'
+}
+
+function loadEnvFromPossiblePaths() {
+    const candidates = [
+        path.resolve(process.cwd(), '.env'),
+        path.resolve(process.cwd(), '..', '.env')
+    ]
+
+    for (const envFile of candidates) {
+        try {
+            if (!fs.existsSync(envFile)) continue
+            const lines = fs.readFileSync(envFile, 'utf-8').split(/\r?\n/)
+            for (const line of lines) {
+                const trimmed = line.trim()
+                if (!trimmed || trimmed.startsWith('#')) continue
+                const eqIdx = trimmed.indexOf('=')
+                if (eqIdx === -1) continue
+                const key = trimmed.slice(0, eqIdx).trim()
+                let val = trimmed.slice(eqIdx + 1).trim()
+                if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+                    val = val.slice(1, -1)
+                }
+                if (key && !process.env[key]) {
+                    process.env[key] = val
+                }
+            }
+            return envFile
+        } catch {
+            // تجاهل
+        }
+    }
+    return null
+}
+
+async function getFetch() {
+    if (typeof globalThis.fetch === 'function') {
+        return globalThis.fetch.bind(globalThis)
+    }
+    try {
+        const mod = await import('node-fetch')
+        return mod.default
+    } catch {
+        return null
+    }
 }
 
 const handler = async (m, { conn }) => {
@@ -38,6 +82,9 @@ const handler = async (m, { conn }) => {
             return conn.reply(m.chat, '✦ خطأ: تعذر تحميل الملف من الرسالة.', m)
         }
 
+        const loadedEnvPath = loadEnvFromPossiblePaths()
+        const fetchFn = await getFetch()
+
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
         const safeName = `arthur_${Date.now()}.${ext}`
@@ -50,16 +97,18 @@ const handler = async (m, { conn }) => {
 
         let ghReason = ''
 
-        if (!token || !owner || !repo) {
+        if (!fetchFn) {
+            ghReason = 'دالة fetch غير متوفرة في بيئة التشغيل'
+        } else if (!token || !owner || !repo) {
             ghReason =
-                `متغيرات GitHub غير واصلة للبوت: ` +
+                `ملف .env: ${loadedEnvPath || 'غير موجود'} | ` +
                 `TOKEN=${token ? 'موجود' : 'فارغ'} | ` +
                 `OWNER=${owner || 'فارغ'} | ` +
                 `REPO=${repo || 'فارغ'}`
         } else {
             try {
                 const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}`
-                const res = await fetch(apiUrl, {
+                const res = await fetchFn(apiUrl, {
                     method: 'PUT',
                     headers: {
                         'Authorization': `Bearer ${token}`,
@@ -93,12 +142,20 @@ const handler = async (m, { conn }) => {
             }
         }
 
-        // إذا فشل GitHub نرفع للموقع الثاني ونعرض سبب الفشل في الواتساب
-        const fallback = await uploadMediaSmart(buffer, {
-            filename: safeName,
-            mime: cleanMime,
-            folder: 'haat'
-        })
+        // محاولة الاستعانة بـ uploadMediaSmart إذا كان متاحاً
+        let fallback = null
+        try {
+            const uploaderMod = await import('../core/imageUploader.js')
+            if (typeof uploaderMod?.uploadMediaSmart === 'function') {
+                fallback = await uploaderMod.uploadMediaSmart(buffer, {
+                    filename: safeName,
+                    mime: cleanMime,
+                    folder: 'haat'
+                })
+            }
+        } catch (impErr) {
+            fallback = { ok: false, error: `تعذر تحميل imageUploader: ${impErr?.message || impErr}` }
+        }
 
         if (fallback?.ok && fallback?.url) {
             return conn.reply(
