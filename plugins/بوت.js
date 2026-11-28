@@ -5,7 +5,7 @@ import { ButtonV2 } from '../core/NIXCODE.js'
 
 let handler = async (m, { conn }) => {
 
-    const imageUrl = 'https://files.catbox.moe/bdusr8.jpg'
+    const imageUrl = 'https://iili.io/oBuCIMF.jpg'
 
     await new ButtonV2(conn)
         .setBody(global.botName)
