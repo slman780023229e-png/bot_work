@@ -1,4 +1,4 @@
-name: ARTHUR BOT - Auto Save & Protected Session
+Name: ARTHUR BOT - Auto Save & Protected Session
 
 on:
   workflow_dispatch:
@@ -117,6 +117,10 @@ jobs:
           ARTHUR_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          GH_MEDIA_TOKEN: ${{ secrets.GH_MEDIA_TOKEN }}
+          GH_MEDIA_OWNER: ${{ secrets.GH_MEDIA_OWNER }}
+          GH_MEDIA_REPO: ${{ secrets.GH_MEDIA_REPO }}
+          GH_MEDIA_BRANCH: ${{ secrets.GH_MEDIA_BRANCH }}
 
         run: |
           set +e
