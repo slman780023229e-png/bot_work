@@ -1,5 +1,5 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع الوسائط + اسم على كيفك + رابط مختصر ينتهي بـ .jpg
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع + اختصار تلقائي من موقع خارجي - بدون وركر
 
 import fs from 'fs'
 import path from 'path'
@@ -18,8 +18,6 @@ const MIME_EXT = {
     'audio/ogg': 'ogg',
     'application/pdf': 'pdf'
 }
-
-const WORKER_URL = 'https://arthur-bot.slman780023229e.workers.dev'
 
 function loadEnvFromPossiblePaths() {
     const candidates = [
@@ -59,29 +57,37 @@ function cleanName(raw) {
     return name
 }
 
-// ✦ التعديل المزبوط: ناخذ الاسم الحقيقي من رابط الرفع نفسه، مو من safeName
-function getRealFileName(longUrl) {
-    try {
-        if (!longUrl) return null
-        if (longUrl.includes('haat/')) {
-            return longUrl.split('haat/').pop().split('?')[0].split('/').pop()
-        }
-        return longUrl.split('/').pop().split('?')[0]
-    } catch {
-        return null
-    }
-}
+// ✦ اختصار الرابط من مواقع مجانية - بدون مفتاح وبدون وركر
+async function shortenLink(longUrl) {
+    const encoded = encodeURIComponent(longUrl)
 
-function shortenUrl(longUrl, safeName) {
+    // 1 - is.gd - اسرع واحد
     try {
-        // الاولوية للاسم الحقيقي اللي في الرابط - هذا فيه رقم 1795898324887_
-        const realName = getRealFileName(longUrl)
-        if (realName) return WORKER_URL + '/' + realName
-        if (safeName) return WORKER_URL + '/' + safeName
-        return longUrl
-    } catch {
-        return longUrl
-    }
+        const r1 = await fetch(`https://is.gd/create.php?format=simple&url=${encoded}`)
+        const t1 = (await r1.text()).trim()
+        if (r1.ok && t1.startsWith('https://is.gd/')) return t1
+    } catch {}
+
+    // 2 - tinyurl
+    try {
+        const r2 = await fetch(`https://tinyurl.com/api-create.php?url=${encoded}`)
+        const t2 = (await r2.text()).trim()
+        if (r2.ok && t2.startsWith('https://tinyurl.com/')) return t2
+    } catch {}
+
+    // 3 - cleanuri
+    try {
+        const r3 = await fetch('https://cleanuri.com/api/v1/shorten', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `url=${encoded}`
+        })
+        const j3 = await r3.json().catch(() => null)
+        if (j3?.result_url) return j3.result_url
+    } catch {}
+
+    // اذا كلهم فشلوا، نرجع الرابط الاصلي
+    return longUrl
 }
 
 const handler = async (m, { conn, text }) => {
@@ -108,41 +114,32 @@ const handler = async (m, { conn, text }) => {
         const safeName = customName
             ? `${baseName}.${ext}`
             : `arthur_${baseName}.${ext}`
+
         const result = await uploadMediaSmart(buffer, {
             filename: safeName,
             mime: cleanMime,
-            folder: 'haat'
+            folder: ''
         })
+
         if (result?.ok && result?.url) {
-            const ghErrorNote =
-                result.server !== 'GitHub Raw' && result.errors?.length
-                    ? `\n• *ملاحظة GitHub:* ${result.errors[0]}`
-                    : ''
-            // ✦ هنا التعديل: نطلع الاسم الحقيقي اللي ترفع فيه فعلا في جيت هب
-            const realFileName = getRealFileName(result.url) || safeName
-            const finalUrl = shortenUrl(result.url, safeName)
+            await conn.reply(m.chat, '✦ تم الرفع، جاري اختصار الرابط...', m)
+            // ✦ هنا يروح يختصر الرابط من موقع خارجي
+            const shortUrl = await shortenLink(result.url)
+            const isShortened = shortUrl !== result.url
             return conn.reply(
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
                 `• *السيرفر:* ${result.server}\n` +
-                `• *الاسم:* ${realFileName}` +
-                ghErrorNote +
-                `\n• *الرابط:* ${finalUrl}`,
+                `• *الاسم:* ${safeName}\n` +
+                `• *الرابط:* ${shortUrl}` +
+                (isShortened ? `` : `\n• *ملاحظة:* تعذر الاختصار، هذا الرابط الأصلي`) +
+                `\n• *الرابط الأصلي:* ${result.url}`,
                 m
             )
         }
-        return conn.reply(
-            m.chat,
-            `✦ *فشل الرفع من كل الجهات*\n` +
-            `• *السبب:* ${result?.error || 'فشل غير معروف'}`,
-            m
-        )
+        return conn.reply(m.chat, `✦ *فشل الرفع*\n• *السبب:* ${result?.error || 'فشل غير معروف'}`, m)
     } catch (err) {
-        return conn.reply(
-            m.chat,
-            `✦ خطأ في الأمر: ${err?.message || String(err)}`,
-            m
-        )
+        return conn.reply(m.chat, `✦ خطأ في الأمر: ${err?.message || String(err)}`, m)
     }
 }
 
