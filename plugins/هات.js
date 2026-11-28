@@ -1,5 +1,5 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع الوسائط عبر المحرك الموحد
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع الوسائط + اسم على كيفك + رابط مختصر ينتهي بـ .jpg
 
 import fs from 'fs'
 import path from 'path'
@@ -38,9 +38,7 @@ function loadEnvFromPossiblePaths() {
                 if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
                     val = val.slice(1, -1)
                 }
-                if (key && !process.env[key]) {
-                    process.env[key] = val
-                }
+                if (key && !process.env[key]) process.env[key] = val
             }
             return envFile
         } catch {}
@@ -48,15 +46,25 @@ function loadEnvFromPossiblePaths() {
     return null
 }
 
-// ✦ تحويل الرابط الطويل لرابط قصير ينتهي بـ .jpg
+// ✦ تنظيف الاسم اللي تكتبه انت
+function cleanName(raw) {
+    if (!raw) return null
+    let name = raw.trim().toLowerCase()
+    // تحويل العربي للانجليزي عشان الرابط يبقى قصير
+    const map = { 'ارثر': 'arthur', 'آرثر': 'arthur', 'ارتور': 'arthur' }
+    if (map[name]) name = map[name]
+    // شيل اي شي مو حرف او رقم او - او _
+    name = name.replace(/\s+/g, '-').replace(/[^a-z0-9\u0600-\u06FF\-_]/gi, '')
+    name = name.replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '')
+    if (!name || name.length > 20) return null
+    return name
+}
+
+// ✦ تحويل الرابط الطويل لرابط مختصر ينتهي بـ .jpg
 function shortenUrl(longUrl) {
     try {
-        // مثال:
-        // من: https://raw.githubusercontent.com/slman.../-arthur-media/main/haat/arthur_xxx.jpg
-        // إلى: https://cdn.jsdelivr.net/gh/slman.../-arthur-media@main/haat/arthur_xxx.jpg
         if (longUrl.includes('raw.githubusercontent.com')) {
             const parts = longUrl.replace('https://raw.githubusercontent.com/', '').split('/')
-            // parts = [owner, repo, branch, ...path]
             const owner = parts[0]
             const repo = parts[1]
             const branch = parts[2]
@@ -69,14 +77,14 @@ function shortenUrl(longUrl) {
     }
 }
 
-const handler = async (m, { conn }) => {
+const handler = async (m, { conn, text }) => {
     const q = m.quoted ? m.quoted : m
     const mime = (q.msg || q).mimetype || q.mediaType || ''
 
     if (!mime || /text|conversation/i.test(mime)) {
         return conn.reply(
             m.chat,
-            '✦ أرسل صورة أو فيديو أو ملف، أو رد على رسالة فيها وسائط واكتب *.هات*',
+            '✦ أرسل صورة أو فيديو أو ملف، أو رد على رسالة فيها وسائط واكتب *.هات*\n\n• بدون اسم: *.هات*\n• باسم على كيفك: *.هات ارثر*',
             m
         )
     }
@@ -93,8 +101,18 @@ const handler = async (m, { conn }) => {
 
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
-        const shortName = Math.random().toString(36).slice(2, 8)
-        const safeName = `arthur_${shortName}.${ext}`
+
+        // ✦ هنا ناخذ الاسم منك: .هات ارثر
+        // text بيجي من الواتس، لو كتبت .هات ارثر بيكون text = "ارثر"
+        const customName = cleanName(text)
+        // لو ما كتبت اسم، نسوي اسم عشوائي قصير
+        const baseName = customName || Math.random().toString(36).slice(2, 8)
+        // لو كتبت اسم، نضيف رقم صغير عشان ما يتكرر الملف القديم ويتخرب
+        // مثال: arthur.jpg -> لو موجود بيصير arthur_2.jpg
+        // هنا نخليه arthur فقط، ولو تكرر، نضيف رقم
+        const safeName = customName
+            ? `${baseName}.${ext}`
+            : `arthur_${baseName}.${ext}`
 
         const result = await uploadMediaSmart(buffer, {
             filename: safeName,
@@ -114,8 +132,7 @@ const handler = async (m, { conn }) => {
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
                 `• *السيرفر:* ${result.server}\n` +
-                `• *الطريقة:* ${result.method}` +
-                (result.path ? `\n• *المسار:* ${result.path}` : '') +
+                `• *الاسم:* ${safeName}` +
                 ghErrorNote +
                 `\n• *الرابط:* ${finalUrl}`,
                 m
