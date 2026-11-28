@@ -1,7 +1,7 @@
 // plugins/jadibot.js
 // ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - تنصيب بوت فرعي - كود ثابت ARTHUR78 🤖
 
-import { useMultiFileAuthState, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, proto, generateWAMessageFromContent } from '@whiskeysockets/baileys'
+import { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, proto, generateWAMessageFromContent } from '@whiskeysockets/baileys'
 import NodeCache from "node-cache"
 import fs from "fs"
 import path from "path"
@@ -16,160 +16,128 @@ const gataJBOptions = {}
 const maxAttempts = 5
 if (!(global.conns instanceof Array)) global.conns = []
 
-// ✅ الكود الثابت
-const FIXED_CODE = 'ARTHUR78'
+// ✅ الكود الثابت حقك
+const FIXED_CODE = 'ARTHUR78' // ارثر + 78
 const PAIRING_IMAGE = 'https://files.catbox.moe/81wrja.jpg'
 
-// رموز دول شائعة لتمييز بداية الرقم الدولي بدقة
-const COUNTRY_CODES = [
-    '967', // اليمن
-    '966', // السعودية
-    '971', // الإمارات
-    '965', // الكويت
-    '974', // قطر
-    '973', // البحرين
-    '968', // عمان
-    '962', // الأردن
-    '963', // سوريا
-    '964', // العراق
-    '961', // لبنان
-    '970', // فلسطين
-    '20',  // مصر
-    '212', // المغرب
-    '213', // الجزائر
-    '216', // تونس
-    '218', // ليبيا
-    '249', // السودان
-    '90',  // تركيا
-    '98',  // إيران
-    '92',  // باكستان
-    '91',  // الهند
-    '62',  // إندونيسيا
-    '60',  // ماليزيا
-    '44',  // بريطانيا
-    '49',  // ألمانيا
-    '33',  // فرنسا
-    '39',  // إيطاليا
-    '34',  // إسبانيا
-    '7',   // روسيا / كازاخستان
-    '1'    // أمريكا / كندا
-]
-
-// تحويل الأرقام العربية والفارسية إلى إنجليزية
-function normalizeDigits(str = '') {
-    return String(str)
-        .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632))
-        .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776))
-}
-
-function extractQuotedText(m) {
-    try {
-        let q = m.quoted || null
-        if (q) {
-            return (
-                q.text ||
-                q.caption ||
-                q.conversation ||
-                q.message?.conversation ||
-                q.message?.extendedTextMessage?.text ||
-                q.message?.imageMessage?.caption ||
-                q.message?.videoMessage?.caption ||
-                ''
-            )
-        }
-        let mq = m.msg?.contextInfo?.quotedMessage
-        if (mq) {
-            return (
-                mq.conversation ||
-                mq.extendedTextMessage?.text ||
-                mq.imageMessage?.caption ||
-                mq.videoMessage?.caption ||
-                ''
-            )
-        }
-    } catch {}
-    return ''
-}
-
-function cleanPhoneCandidate(rawCandidate) {
-    let digits = normalizeDigits(String(rawCandidate || '')).replace(/\D/g, '')
-    // إزالة 00 في البداية إذا وجدت
-    digits = digits.replace(/^00+/, '')
-    return digits
-}
-
-function detectCountryCode(digits) {
-    if (!digits || digits.startsWith('0')) return null
-    // ترتيب حسب الطول تنازلياً حتى يطابق 967 قبل 9 مثلاً
-    const sortedCodes = [...COUNTRY_CODES].sort((a, b) => b.length - a.length)
-    for (const code of sortedCodes) {
-        if (digits.startsWith(code)) {
-            return code
-        }
-    }
-    return null
+function extractNumber(input) {
+    let cleaned = String(input || '').replace(/[\s\-\(\)\.]/g, '')
+    cleaned = cleaned.replace(/^\+/, '').replace(/^00/, '')
+    let match = cleaned.match(/\d+/)
+    return match ? match[0] : ''
 }
 
 function isValidPhoneNumber(number) {
     if (!number) return false
-    const digits = cleanPhoneCandidate(number)
-    if (!digits || digits.startsWith('0')) return false
-    if (digits.length < 7 || digits.length > 15) return false
-    if (/^(\d)\1+$/.test(digits)) return false
+    number = String(number).replace(/\D/g, '')
+    if (number.length < 7 || number.length > 15) return false
+    if (/^(\d)\1+$/.test(number)) return false
+    // ✅ ارفض LID - يبدأ بـ 115 وطوله 11
+    if (number.startsWith('115') && number.length === 11) return false
     return true
 }
 
-function extractNumber(input) {
-    if (!input) return ''
-    const normalized = normalizeDigits(String(input))
-
-    // استخراج المقاطع التي تبدأ بـ + أو 00 أو أرقام مفصولة بمسافات/شرطات
-    const patterns = normalized.match(/(?:\+|00)?\d[\d\s\-\(\)\.]{5,22}\d|\b\d{7,15}\b/g) || []
-
-    for (const part of patterns) {
-        const cleaned = cleanPhoneCandidate(part)
-        if (!isValidPhoneNumber(cleaned)) continue
-
-        // إذا بدأ برمز دولة معروف، نرجعه مباشرة
-        if (detectCountryCode(cleaned)) {
-            return cleaned
-        }
-    }
-
-    // محاولة ثانية: فحص أي تسلسل أرقام بعد إزالة الرموز
-    for (const part of patterns) {
-        const cleaned = cleanPhoneCandidate(part)
-        if (isValidPhoneNumber(cleaned)) {
-            return cleaned
-        }
-    }
-
-    return ''
+// ✅ تنظيف الرقم - يشيل :0 حق الجهاز و @s.whatsapp.net
+function cleanNum(jid) {
+    if (!jid) return ''
+    return String(jid).split(':')[0].split('@')[0].replace(/\D/g, '')
 }
 
-function resolveTargetNumber(m, args, text) {
-    // 1. من نص الرسالة أو وسائط الأمر (حتى لو فيها كلمة "تنصيب" أو أي نص)
-    const directInput = (args && args.length ? args.join(' ') : '') || text || m.text || ''
-    let num = extractNumber(directInput)
-    if (num) return num
+// ✅ تجيب الرقم الحقيقي لأي شخص، مو LID، وبدون صفر زيادة
+async function getRealNumber(m, conn) {
+    // 1. حاول من الرسالة نفسها
+    let candidates = [
+        m.key?.participantPn,
+        m.key?.remoteJidPn,
+        m.participantPn,
+        m.key?.participantAlt,
+        m.senderPn
+    ]
 
-    // 2. من الرسالة المردود عليها تلقائياً
-    const qText = extractQuotedText(m)
-    num = extractNumber(qText)
-    if (num) return num
+    for (let c of candidates) {
+        let num = cleanNum(c)
+        if (num.startsWith('967') && num.length === 12) return num
+        if (num.length >= 7 && num.length <= 15 && !num.startsWith('115')) return num
+    }
 
-    return ''
-}
-
-async function sendCopyCodeMessage(conn, chatId, quoted, bodyText, codeToCopy, footerText = '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ⚡') {
+    // 2. حاول من معلومات القروب - القروب فيه ربط LID -> PN
     try {
-        let msg = generateWAMessageFromContent(chatId, {
+        if (m.isGroup) {
+            const meta = await conn.groupMetadata(m.chat)
+            const me = meta?.participants?.find(p => p.id === m.sender || p.lid === m.sender || p.jid === m.sender)
+            if (me?.pn) {
+                let num = cleanNum(me.pn)
+                if (num.length >= 7 && num.length <= 15) return num
+            }
+            const byLid = meta?.participants?.find(p => cleanNum(p.lid) === cleanNum(m.sender))
+            if (byLid?.pn) {
+                let num = cleanNum(byLid.pn)
+                if (num.length >= 7 && num.length <= 15) return num
+            }
+        }
+    } catch {}
+
+    // 3. حاول من ذاكرة البوت LID Mapping
+    try {
+        const lid = cleanNum(m.sender)
+        if (conn.signalRepository?.lidMapping?.getPNForLID) {
+            const pn = await conn.signalRepository.lidMapping.getPNForLID(`${lid}@lid`)
+            if (pn) {
+                let num = cleanNum(pn)
+                if (num.length >= 7 && num.length <= 15) return num
+            }
+        }
+        if (conn.getJidFromLid) {
+            const pn = await conn.getJidFromLid(`${lid}@lid`).catch(() => null)
+            if (pn) {
+                let num = cleanNum(pn)
+                if (num.length >= 7 && num.length <= 15) return num
+            }
+        }
+    } catch {}
+
+    // 4. في الخاص، m.chat نفسه احيانا يكون PN
+    try {
+        let chatNum = cleanNum(m.chat)
+        if (!m.isGroup && chatNum.length >= 7 && chatNum.length <= 15 && !chatNum.startsWith('115')) return chatNum
+    } catch {}
+
+    return ''
+}
+
+// ✅ إرسال الصورة مع زر النسخ في نفس الرسالة
+async function sendImageWithCopyButton(conn, chatId, quoted, imageUrl, bodyText, codeToCopy, footerText = '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧') {
+    try {
+        let imageMessageContent = null
+        try {
+            if (typeof conn.prepareWAMessageMedia === 'function') {
+                const media = await conn.prepareWAMessageMedia(
+                    { image: { url: imageUrl } },
+                    { upload: conn.waUploadToServer }
+                )
+                imageMessageContent = media.imageMessage
+            }
+        } catch {}
+
+        if (!imageMessageContent) {
+            imageMessageContent = proto.Message.ImageMessage.fromObject({
+                url: imageUrl,
+                jpegThumbnail: null
+            })
+        }
+
+        const msg = generateWAMessageFromContent(chatId, {
             viewOnceMessage: {
                 message: {
                     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
                     interactiveMessage: proto.Message.InteractiveMessage.fromObject({
                         body: proto.Message.InteractiveMessage.Body.create({ text: bodyText }),
                         footer: proto.Message.InteractiveMessage.Footer.create({ text: footerText }),
+                        header: proto.Message.InteractiveMessage.Header.create({
+                            title: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓',
+                            hasMediaAttachment: true,
+                            imageMessage: imageMessageContent
+                        }),
                         nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
                             buttons: [
                                 {
@@ -189,7 +157,9 @@ async function sendCopyCodeMessage(conn, chatId, quoted, bodyText, codeToCopy, f
         await conn.relayMessage(chatId, msg.message, { messageId: msg.key.id })
     } catch {
         await conn.sendMessage(chatId, {
-            text: `${bodyText}\n\n📋 *انسخ الكود:* \`${codeToCopy}\``
+            image: { url: imageUrl },
+            caption: `${bodyText}\n\n📋 *الكود للنسخ:* \`${codeToCopy}\``,
+            footer: footerText
         }, { quoted })
     }
 }
@@ -216,16 +186,29 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
             } catch {}
         }
 
-        let number = resolveTargetNumber(m, args, text)
+        let fullText = args.join(' ') || (text || '')
+        let number = extractNumber(fullText)
+
+        // ✅ اذا ما كتب رقم، جيب رقم اللي ارسل الرسالة (اي شخص) تلقائياً
+        if (!number) {
+            number = await getRealNumber(m, conn)
+            // تأكد انه مو LID
+            if (number.startsWith('115') || number.length > 15) number = ''
+
+            if (number && isValidPhoneNumber(number)) {
+                await m.reply(`🤖 *تم اخذ رقمك الحقيقي تلقائياً:* ${number}\n⏳ جاري تجهيز البوت الفرعي لك...`)
+            } else {
+                number = ''
+            }
+        }
 
         if (!number) {
-            return m.reply(`🤖 *تـنـصـيـب بـوت فـرعـي*\n\n⚠️ لم أجد رقم هاتف صحيح مع رمز الدولة\n\n📌 أمثلة:\n• ${usedPrefix + command} 967780023229\n• ${usedPrefix + command} +20 100 123 4567\n• ${usedPrefix + command} 90 532 123 4567`)
+            return m.reply(`🤖 *تـنـصـيـب بـوت فـرعـي*\n\n⚠️ ما قدرت اقرأ رقمك الحقيقي تلقائياً\n\n📌 اكتب رقمك: ${usedPrefix + command} 967780023229`)
         }
         if (!isValidPhoneNumber(number)) {
             return m.reply(`❌ *رقم غير صالح:* ${number}`)
         }
 
-        const detectedCC = detectCountryCode(number)
         let id = number
         let pathGataJadiBot = path.join('./2BSubBot/', id)
         if (!fs.existsSync(pathGataJadiBot)) fs.mkdirSync(pathGataJadiBot, { recursive: true })
@@ -237,12 +220,7 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
         gataJBOptions.usedPrefix = usedPrefix
         gataJBOptions.command = command
         gataJBOptions.fromCommand = true
-
-        await m.reply(
-            `⏳ *جاري تجهيز البوت الفرعي للرقم:* +${number}` +
-            (detectedCC ? `\n🌍 *رمز الدولة:* +${detectedCC}` : '') +
-            `\n🔑 *الكود الثابت:* *${FIXED_CODE}*`
-        )
+        await m.reply(`⏳ *جاري تجهيز البوت الفرعي للرقم:* ${number}\n\n🔑 الكود بيكون: *${FIXED_CODE}*`)
         gataJadiBot(gataJBOptions, number)
     } catch (e) {
         return m.reply(`❌ خطأ: ${e.message}`)
@@ -260,7 +238,7 @@ export async function gataJadiBot(options, number) {
         const { version } = await fetchLatestWaWebVersion()
         const msgRetry = (MessageRetryMap) => {}
         const msgRetryCache = new NodeCache()
-        const { state, saveCreds } = await useMultiFileAuthState(pathGataJadiBot)
+        const { state, saveState, saveCreds } = await useMultiFileAuthState(pathGataJadiBot)
 
         const connectionOptions = {
             logger: pino({ level: 'fatal' }),
@@ -277,38 +255,36 @@ export async function gataJadiBot(options, number) {
         sock.isInit = false
         let isInit = true
         let reconnectAttempts = 0
-        let pairingSent = false
         const botName = `Sub-bot (+${number})`
 
         async function connectionUpdate(update) {
             const { connection, lastDisconnect, isNewLogin, qr } = update
             if (isNewLogin) sock.isInit = false
-
-            if (qr && !pairingSent) {
-                pairingSent = true
+            if (qr) {
                 try {
+                    // ✅ الكود الثابت ARTHUR78 - ارثر + 78
                     let secret = ''
                     try {
                         secret = await sock.requestPairingCode(number, FIXED_CODE)
-                    } catch {
+                        console.log('[jadibot] تم طلب الكود الثابت ARTHUR78 للرقم', number)
+                    } catch (e) {
+                        console.log('[jadibot] واتساب رفض الكود الثابت، بجيب كود عشوائي:', e.message)
                         secret = await sock.requestPairingCode(number)
                     }
-
-                    let rawCode = String(secret || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
-                    let formattedCode = rawCode ? (rawCode.match(/.{1,4}/g)?.join('-') || rawCode) : FIXED_CODE
+                    secret = secret?.match(/.{1,4}/g)?.join('-') || secret
 
                     if (m?.chat) {
-                        let captionMsg = `♡⃟⃝ ♡ ☙ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ☙ ♡
+                        let msg = `♡⃟⃝ ♡ ☙ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ☙ ♡
 ☙ ⃞̸͢𑁃̚ ♡ ⃞̸͢𑁃̚ ☙
 │
 │ ♡ *🤖 تـنـصـيـب بـوت فـرعـي*
 │
 │ ♡ ˖⁺‧₊˚♡˚₊‧⁺˖ ♡
-│ ⚔️ *الـكـود:* ${formattedCode}
+│ ⚔️ *الـكـود:* ${secret}
 │ 🔑 الكود الثابت: ${FIXED_CODE}
 │
 │ ❄️ *الـخـطـوات:*
-│ ❶ افتح الواتساب على رقم +${number}
+│ ❶ افتح الواتساب على رقم ${number}
 │ ❷ اضغط على الثلاث نقاط
 │ ❸ اضغط على الأجهزة المرتبطة
 │ ❹ اختر ربط برقم الهاتف
@@ -316,28 +292,20 @@ export async function gataJadiBot(options, number) {
 │
 ♡⃟⃝ ♡ ☙ ☘ ☙ ♡ ♡⃟⃝`
 
-                        await conn.sendMessage(m.chat, {
-                            image: { url: PAIRING_IMAGE },
-                            caption: captionMsg,
-                            footer: '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧'
-                        }, { quoted: m })
-
-                        await sendCopyCodeMessage(
+                        await sendImageWithCopyButton(
                             conn,
                             m.chat,
                             m,
-                            `📋 *كود التنصيب جاهز للنسخ:*\n\`\`\`${formattedCode}\`\`\``,
-                            formattedCode,
-                            '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ⚡'
+                            PAIRING_IMAGE,
+                            msg,
+                            secret,
+                            '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧'
                         )
                     }
+                    console.log('[jadibot] كود التنصيب للرقم', number, ':', secret)
                 } catch (e) {
-                    pairingSent = false
-                    if (m?.chat) {
-                        await conn.sendMessage(m.chat, {
-                            text: `❌ فشل طلب الكود للرقم +${number}\n\nالسبب: ${e.message}`
-                        }, { quoted: m })
-                    }
+                    console.log('[jadibot] فشل طلب الكود:', e.message)
+                    if (m?.chat) await conn.sendMessage(m.chat, { text: `❌ فشل طلب الكود للرقم ${number}\n\nالسبب: ${e.message}` }, { quoted: m })
                 }
             }
 
@@ -372,9 +340,7 @@ export async function gataJadiBot(options, number) {
                 global.conns.push(sock)
                 console.log(chalk.bold.cyanBright(`\n🟢 ${botName} connected\n`))
                 if (m?.chat) {
-                    await conn.sendMessage(m.chat, {
-                        text: `✅ *تــم الاتــصــال بــنــجــاح*\n\n📱 الــرقــم: +${number}\n\n🤖 البوت الفرعي جاهز للعمل`
-                    }, { quoted: m })
+                    await conn.sendMessage(m.chat, { text: `✅ *تــم الاتــصــال بــنــجــاح*\n\n📱 الــرقــم: ${number}\n\n🤖 البوت الفرعي جاهز للعمل` }, { quoted: m })
                 }
             }
         }
@@ -400,6 +366,7 @@ export async function gataJadiBot(options, number) {
                 sock.ev.removeAllListeners()
                 sock = makeWASocket(connectionOptions, { chats: oldChats })
                 isInit = true
+                setTimeout(() => joinChannels(sock), 8000)
             }
             if (!isInit) {
                 sock.ev.off('messages.upsert', sock.handler)
@@ -430,11 +397,7 @@ export async function gataJadiBot(options, number) {
         creloadHandler(false)
     } catch (e) {
         console.log('[jadibot] خطأ عام:', e.message)
-        if (m?.chat) {
-            await conn.sendMessage(m.chat, {
-                text: `❌ خطأ في التنصيب: ${e.message}`
-            }, { quoted: m })
-        }
+        if (m?.chat) await conn.sendMessage(m.chat, { text: `❌ خطأ في التنصيب: ${e.message}` }, { quoted: m })
     }
 }
 
