@@ -1,4 +1,4 @@
-// plugins/حالات.js - حفظ + حالات + ستوري في كود واحد
+// plugins/حالات.js - حفظ + حالات + ستوري + حذف تلقائي بعد 27 ساعة
 // ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓
 
 import fs from 'fs'
@@ -8,10 +8,48 @@ const cleanNum = (jid = '') => String(jid || '').split(':')[0].replace(/[^0-9]/g
 const STATUS_DIR = './statuses'
 if (!fs.existsSync(STATUS_DIR)) fs.mkdirSync(STATUS_DIR, { recursive: true })
 
-// ✦ 1 - مستمع حفظ الستوري - يركب نفسه تلقائيا
+// ✦ اعدادات الحذف - غيرها اذا بغيت
+const DELETE_AFTER_HOURS = 27 // يحذف اي ستوري مر عليه اكثر من 27 ساعة
+const CHECK_EVERY_MINUTES = 60 // يشيك كل 60 دقيقة
+
+// ✦ دالة تنظيف الستوريات القديمة
+function cleanOldStatuses() {
+    try {
+        if (!global.db?.data?.statuses) return
+        const now = Date.now()
+        const limit = DELETE_AFTER_HOURS * 60 * 60 * 1000
+        let deleted = 0
+
+        global.db.data.statuses = global.db.data.statuses.filter(s => {
+            const age = now - (s.time || 0)
+            if (age > limit) {
+                // نحذف الملف من مجلد statuses
+                try {
+                    const filePath = path.join(STATUS_DIR, s.file)
+                    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+                } catch {}
+                deleted++
+                console.log(`[حالات] حذف تلقائي: ستوري ${s.name} (+${s.num}) - مر عليه ${(age / 3600000).toFixed(1)} ساعة`)
+                return false // نحذفه من القائمة
+            }
+            return true // نخليه
+        })
+
+        if (deleted > 0) console.log(`[حالات] تم حذف ${deleted} ستوري قديم (مر عليه اكثر من ${DELETE_AFTER_HOURS} ساعة) ✅`)
+    } catch (e) { console.log('[حالات] خطأ تنظيف:', e.message) }
+}
+
+// ✦ 1 - مستمع حفظ الستوري
 function installStatusListener(conn) {
     if (conn._statusListenerAdded) return
     conn._statusListenerAdded = true
+
+    // ✦ شغل التنظيف اول ما يشتغل البوت + كل ساعة
+    cleanOldStatuses()
+    if (!global._statusCleaner) {
+        global._statusCleaner = setInterval(cleanOldStatuses, CHECK_EVERY_MINUTES * 60 * 1000)
+        console.log(`[حالات] التنظيف التلقائي شغال - يحذف بعد ${DELETE_AFTER_HOURS} ساعة، يشيك كل ${CHECK_EVERY_MINUTES} دقيقة`)
+    }
 
     conn.ev.on('messages.upsert', async ({ messages }) => {
         try {
@@ -78,34 +116,36 @@ function installStatusListener(conn) {
     console.log('[حالات] مستمع الحالات شغال ✅')
 }
 
-// ✦ 2 - الهاندلر الواحد لكل الاوامر
+// ✦ 2 - الهاندلر الواحد
 let handler = async (m, { conn, args, text }) => {
     installStatusListener(conn)
 
     const cmd = (m.text || '').trim().toLowerCase().split(' ')[0]
     const isList = cmd === 'حالات' || cmd === 'ستوريات'
 
-    // ━━━ امر: حالات - يعرض القائمة ━━━
+    // ━━━ امر: حالات ━━━
     if (isList) {
+        // نظف القديم قبل العرض
+        cleanOldStatuses()
         const list = global.db?.data?.statuses || []
         if (!list.length) return m.reply('❌ للحين ما نزلت أي حالة.\n\nلازم واحد ينزل ستوري جديد بعد تشغيل البوت.')
-        let txt = `*📸 ╎ الحالات المحفوظة (${list.length})*\n\n`
+        let txt = `*📸 ╎ الحالات المحفوظة (${list.length})*\n*🗑️ تنحذف تلقائيا بعد ${DELETE_AFTER_HOURS} ساعة*\n\n`
         list.slice(0, 20).forEach((s, i) => {
             const emoji = s.type === 'imageMessage' ? '🖼️' : s.type === 'videoMessage' ? '🎥' : s.type.includes('audio') ? '🎵' : '💬'
-            txt += `*${i + 1}.* ${emoji} ${s.name} (+${s.num})\n   🕒 ${s.timeStr} | 📁 ${s.file} | ${s.size || 0} بايت\n   💬 ${(s.caption || 'بدون كلام').slice(0, 40)}\n\n`
+            const left = Math.max(0, DELETE_AFTER_HOURS - ((Date.now() - s.time) / 3600000)).toFixed(1)
+            txt += `*${i + 1}.* ${emoji} ${s.name} (+${s.num})\n   🕒 ${s.timeStr} | ⏳ باقي لها ${left} ساعة وتنحذف\n   💬 ${(s.caption || 'بدون كلام').slice(0, 40)}\n\n`
         })
-        txt += `*لعرض ستوري شخص معين:*\nرد على رسالته واكتب: *ستوري*`
+        txt += `*لعرض ستوري شخص:*\nرد على رسالته واكتب: *ستوري*`
         return m.reply(txt)
     }
 
-    // ━━━ امر: ستوري - منشن او رد ━━━
-    // الاستخدام: ستوري | ستوري @فلان | رد + ستوري | ستوري 2
+    // ━━━ امر: ستوري ━━━
     let rawTarget = null
     if (m.mentionedJid?.length) rawTarget = m.mentionedJid[0]
     else if (m.quoted?.sender) rawTarget = m.quoted.sender
     else if (m.quoted?.participant) rawTarget = m.quoted.participant
     else if (m.quoted?.key?.participant) rawTarget = m.quoted.key.participant
-    if (!rawTarget) return m.reply('❌ منشن الشخص او رد على رسالته واكتب:\n*ستوري*\n\nمثال: رد على رسالته واكتب ستوري')
+    if (!rawTarget) return m.reply('❌ منشن الشخص او رد على رسالته واكتب:\n*ستوري*')
 
     const rawNum = cleanNum(rawTarget)
     let realNums = [rawNum]
@@ -129,7 +169,7 @@ let handler = async (m, { conn, args, text }) => {
         return realNums.some(r => nums.includes(r))
     })
 
-    if (!mine.length) return m.reply(`❌ ما عندي أي ستوري محفوظ له.\n\nلازم ينزل ستوري *جديد* بعد تشغيل البوت، الستوري القديم ما ينجاب.`)
+    if (!mine.length) return m.reply(`❌ ما عندي أي ستوري محفوظ له.\nيمكن انحذف لانه مر عليه اكثر من ${DELETE_AFTER_HOURS} ساعة، او ما نزل ستوري جديد.`)
 
     const idx = (parseInt(args[0]) || 1) - 1
     const s = mine[idx] || mine[0]
