@@ -1,17 +1,18 @@
 // plugins/لينكات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع مضمون على Catbox.moe
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ نسخة Catbox مع userhash مركب
 
 import fetch from 'node-fetch'
 import FormData from 'form-data'
+import { HttpsProxyAgent } from 'https-proxy-agent'
 import fs from 'fs'
 import path from 'path'
 
 const PLUGINS_DIR = './plugins'
 const CATBOX_API = 'https://catbox.moe/user/api.php'
-const CATBOX_USERHASH = '' // اختياري: ضع userhash حسابك هنا إذا رغبت
+const CATBOX_USERHASH = process.env.CATBOX_USERHASH || '4478575393ad6a406dcd08cc8'
+const PROXY_URL = process.env.CATBOX_PROXY || '' // مثال: http://user:pass@ip:port (اختياري)
 const MAX_MSG_LENGTH = 4500
 const UPLOAD_TIMEOUT_MS = 25000
-const MAX_RETRIES = 2
 
 const MIME_EXT = {
     'image/jpeg': 'jpg',
@@ -31,6 +32,15 @@ const box = (icon, lines) => {
     return `*◇❐ ═━╾ ${icon} ╼━═ ❐◇*\n${body}\n*◇❐ ═━╾ ${icon} ╼━═ ❐◇*`
 }
 
+function getProxyAgent() {
+    if (!PROXY_URL || !PROXY_URL.trim()) return undefined
+    try {
+        return new HttpsProxyAgent(PROXY_URL.trim())
+    } catch {
+        return undefined
+    }
+}
+
 async function fetchWithTimeout(url, options, timeoutMs = UPLOAD_TIMEOUT_MS) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -41,57 +51,71 @@ async function fetchWithTimeout(url, options, timeoutMs = UPLOAD_TIMEOUT_MS) {
     }
 }
 
-// ✅ رفع مضمون على Catbox مع إعادة محاولة ومهلة زمنية
 async function uploadToCatbox(buffer, filename, mime) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) {
-        return { ok: false, error: 'الملف فارغ أو غير صالح' }
+        return { ok: false, is412: false, error: 'الملف فارغ أو غير صالح' }
     }
 
-    let lastError = 'تعذر الاتصال بـ Catbox'
+    const agent = getProxyAgent()
 
-    for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-        try {
-            const form = new FormData()
-            form.append('reqtype', 'fileupload')
-            if (CATBOX_USERHASH && CATBOX_USERHASH.trim()) {
-                form.append('userhash', CATBOX_USERHASH.trim())
+    try {
+        const form = new FormData()
+        form.append('reqtype', 'fileupload')
+        if (CATBOX_USERHASH && CATBOX_USERHASH.trim()) {
+            form.append('userhash', CATBOX_USERHASH.trim())
+        }
+        form.append('fileToUpload', buffer, {
+            filename,
+            contentType: mime,
+            knownLength: buffer.length
+        })
+
+        const res = await fetchWithTimeout(CATBOX_API, {
+            method: 'POST',
+            body: form,
+            ...(agent ? { agent } : {}),
+            headers: {
+                ...form.getHeaders(),
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
             }
-            form.append('fileToUpload', buffer, {
-                filename,
-                contentType: mime,
-                knownLength: buffer.length
-            })
+        })
 
-            const res = await fetchWithTimeout(CATBOX_API, {
-                method: 'POST',
-                body: form,
-                headers: {
-                    ...form.getHeaders(),
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-                }
-            })
+        const rawText = (await res.text()).trim()
 
-            const rawText = (await res.text()).trim()
-
-            if (!res.ok) {
-                lastError = `استجابة السيرفر (${res.status}): ${rawText.slice(0, 80) || 'خطأ HTTP'}`
-            } else if (/^https?:\/\/(files\.)?catbox\.moe\/\S+/i.test(rawText)) {
-                return { ok: true, url: rawText, server: 'Catbox.moe' }
-            } else {
-                lastError = rawText.slice(0, 120) || 'رد غير متوقع من Catbox'
+        if (res.status === 412) {
+            return {
+                ok: false,
+                is412: true,
+                error: `استجابة السيرفر (412): ${rawText || 'Invalid uploader'}`
             }
-        } catch (err) {
-            lastError = err?.name === 'AbortError'
+        }
+
+        if (!res.ok) {
+            return {
+                ok: false,
+                is412: false,
+                error: `استجابة السيرفر (${res.status}): ${rawText.slice(0, 100) || 'خطأ HTTP'}`
+            }
+        }
+
+        if (/^https?:\/\/(files\.)?catbox\.moe\/\S+/i.test(rawText)) {
+            return { ok: true, url: rawText, server: 'Catbox.moe' }
+        }
+
+        return {
+            ok: false,
+            is412: false,
+            error: rawText.slice(0, 120) || 'رد غير متوقع من Catbox'
+        }
+    } catch (err) {
+        return {
+            ok: false,
+            is412: false,
+            error: err?.name === 'AbortError'
                 ? 'انتهت مهلة الاتصال بـ Catbox'
-                : (err?.message || 'خطأ في الشبكة')
-        }
-
-        if (attempt <= MAX_RETRIES) {
-            await new Promise(r => setTimeout(r, 1200 * attempt))
+                : (err?.message || 'تعذر الاتصال بـ Catbox')
         }
     }
-
-    return { ok: false, error: lastError }
 }
 
 function extractUrls(content) {
@@ -210,7 +234,10 @@ let handler = async (m, { conn, text, command, isOwner }) => {
             return m.reply(box('⚠️', ['⚠️ ╎ اكتب اسم الأمر:', '📝 ╎ .تغير منيو']))
         }
         if (!m.quoted) {
-            return m.reply(box('⚠️', ['⚠️ ╎ رد على الصورة أو الفيديو واكتب:', `📝 ╎ .تغير ${targetCmd}`]))
+            return m.reply(box('⚠️', [
+                '⚠️ ╎ رد على صورة/فيديو أو على رسالة فيها رابط catbox واكتب:',
+                `📝 ╎ .تغير ${targetCmd}`
+            ]))
         }
 
         const found = findCommandFile(targetCmd)
@@ -232,7 +259,7 @@ let handler = async (m, { conn, text, command, isOwner }) => {
             q.message?.conversation ||
             ''
 
-        const urlMatch = String(qText).match(/https?:\/\/[^\s'"`\)\],;\\]+/g)
+        const urlMatch = String(qText).match(/https?:\/\/[^\s'"`\)\],;\\]+/gi)
         if (urlMatch) {
             newUrl = urlMatch[0]
             serverName = 'رابط جاهز'
@@ -249,7 +276,7 @@ let handler = async (m, { conn, text, command, isOwner }) => {
                 return m.reply(box('❌', ['❌ ╎ رد على صورة أو فيديو أو رسالة فيها رابط']))
             }
 
-            await m.reply(box('⏳', [`⏳ ╎ لقيت الملف: ${found.file}`, '📤 ╎ جاري الرفع إلى Catbox...']))
+            await m.reply(box('⏳', [`⏳ ╎ لقيت الملف: ${found.file}`, '📤 ╎ جاري الرفع إلى Catbox.moe...']))
 
             let buffer = null
             try { if (q.download) buffer = await q.download() } catch {}
@@ -267,10 +294,18 @@ let handler = async (m, { conn, text, command, isOwner }) => {
             const uploadRes = await uploadToCatbox(buffer, `arthur_${Date.now()}.${ext}`, mime)
 
             if (!uploadRes.ok) {
+                if (uploadRes.is412) {
+                    return m.reply(box('❌', [
+                        '❌ ╎ Catbox رفض الرفع من السيرفر (412: Invalid uploader)',
+                        '💡 ╎ الحل الأضمن: ارفع الملف على catbox.moe، ثم رد على الرابط واكتب:',
+                        `📝 ╎ .تغير ${targetCmd}`
+                    ]))
+                }
+
                 return m.reply(box('❌', [
-                    '❌ ╎ فشل الرفع على Catbox',
+                    '❌ ╎ فشل الرفع على Catbox.moe',
                     `📌 ╎ السبب: ${uploadRes.error}`,
-                    '⚠️ ╎ جرب بعد قليل أو أرسل رابط جاهز'
+                    '💡 ╎ يمكنك إرسال رابط Catbox جاهز بالرد عليه'
                 ]))
             }
 
