@@ -4,12 +4,45 @@
 import fetch from 'node-fetch'
 import FormData from 'form-data'
 import fs from 'fs'
+import path from 'path'
+
+// تحميل متغيرات .env محلياً إذا لم تكن محملة مسبقاً في process.env
+function loadLocalEnvIfNeeded() {
+    try {
+        const envPath = path.resolve(process.cwd(), '.env')
+        if (!fs.existsSync(envPath)) return
+        const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)
+        for (const line of lines) {
+            const trimmed = line.trim()
+            if (!trimmed || trimmed.startsWith('#')) continue
+            const eqIdx = trimmed.indexOf('=')
+            if (eqIdx === -1) continue
+            const key = trimmed.slice(0, eqIdx).trim()
+            let val = trimmed.slice(eqIdx + 1).trim()
+            if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+                val = val.slice(1, -1)
+            }
+            if (key && !process.env[key]) {
+                process.env[key] = val
+            }
+        }
+    } catch {
+        // تجاهل أخطاء قراءة .env
+    }
+}
+
+loadLocalEnvIfNeeded()
 
 const DEFAULT_IMGBB_KEY = process.env.IMGBB_API_KEY || ''
 const DEFAULT_FREEIMAGE_KEY = process.env.FREEIMAGE_API_KEY || '6d207e02198a847aa98d0a2a901485a5'
 const DEFAULT_USERHASH = process.env.CATBOX_USERHASH || '4478575393ad6a406dcd08cc8'
 const DEFAULT_PROXY_URL = process.env.UPLOAD_PROXY || process.env.CATBOX_PROXY || ''
 const DEFAULT_TIMEOUT_MS = 25000
+
+const DEFAULT_GH_TOKEN = process.env.GH_MEDIA_TOKEN || ''
+const DEFAULT_GH_OWNER = process.env.GH_MEDIA_OWNER || ''
+const DEFAULT_GH_REPO = process.env.GH_MEDIA_REPO || ''
+const DEFAULT_GH_BRANCH = process.env.GH_MEDIA_BRANCH || 'main'
 
 const USER_AGENTS = [
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
@@ -50,6 +83,58 @@ async function runWithRetry(fn, retries = 1, delayMs = 700) {
         }
     }
     throw lastErr
+}
+
+// 0) GitHub Repository Upload (روابط raw دائمة طالما المستودع والملف موجودان)
+export async function uploadToGitHubRepo(buffer, options = {}) {
+    const token = String(options.ghToken ?? process.env.GH_MEDIA_TOKEN ?? DEFAULT_GH_TOKEN).trim()
+    const owner = String(options.ghOwner ?? process.env.GH_MEDIA_OWNER ?? DEFAULT_GH_OWNER).trim()
+    const repo = String(options.ghRepo ?? process.env.GH_MEDIA_REPO ?? DEFAULT_GH_REPO).trim()
+    const branch = String(options.ghBranch ?? process.env.GH_MEDIA_BRANCH ?? DEFAULT_GH_BRANCH).trim() || 'main'
+    const agent = options.agent
+    const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
+
+    if (!token || !owner || !repo) {
+        throw new Error('GitHub: إعدادات GH_MEDIA_TOKEN أو GH_MEDIA_OWNER أو GH_MEDIA_REPO غير مضبوطة')
+    }
+
+    const safeName = String(options.filename || `arthur_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_')
+    const folder = String(options.folder || 'uploads').replace(/^\/+|\/+$/g, '')
+    const encodedPath = (folder ? `${folder}/${Date.now()}_${safeName}` : `${Date.now()}_${safeName}`)
+        .split('/')
+        .map(part => encodeURIComponent(part))
+        .join('/')
+
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`
+
+    const res = await fetchWithTimeout(apiUrl, {
+        method: 'PUT',
+        ...(agent ? { agent } : {}),
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': USER_AGENTS[2]
+        },
+        body: JSON.stringify({
+            message: `upload ${safeName} via ARTHUR BOT`,
+            content: buffer.toString('base64'),
+            branch
+        })
+    }, timeoutMs)
+
+    const data = await res.json().catch(() => null)
+    if (!res.ok || !data?.content?.path) {
+        throw new Error(`GitHub: ${data?.message || `HTTP ${res.status}`}`)
+    }
+
+    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${data.content.path}`
+    return {
+        url: rawUrl,
+        path: data.content.path,
+        server: 'GitHub Raw',
+        method: 'github-contents-api'
+    }
 }
 
 // 1A) ImgBB عبر Base64 API
@@ -251,6 +336,11 @@ export async function uploadMediaSmart(input, options = {}) {
     const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
     const agent = await buildProxyAgent(proxyUrl)
 
+    const ghToken = String(options.ghToken ?? process.env.GH_MEDIA_TOKEN ?? DEFAULT_GH_TOKEN).trim()
+    const ghOwner = String(options.ghOwner ?? process.env.GH_MEDIA_OWNER ?? DEFAULT_GH_OWNER).trim()
+    const ghRepo = String(options.ghRepo ?? process.env.GH_MEDIA_REPO ?? DEFAULT_GH_REPO).trim()
+    const ghBranch = String(options.ghBranch ?? process.env.GH_MEDIA_BRANCH ?? DEFAULT_GH_BRANCH).trim() || 'main'
+
     const errors = []
 
     // إذا تم تمرير رابط نصي مباشر
@@ -279,6 +369,20 @@ export async function uploadMediaSmart(input, options = {}) {
     const isImage = mime.startsWith('image/')
 
     const providers = []
+
+    // الأولوية الأولى: رفع إلى مستودع GitHub الخاص بك إذا كانت بياناته مضبوطة
+    if (ghToken && ghOwner && ghRepo) {
+        providers.push(() => uploadToGitHubRepo(buffer, {
+            filename,
+            folder: options.folder || 'uploads',
+            ghToken,
+            ghOwner,
+            ghRepo,
+            ghBranch,
+            agent,
+            timeoutMs
+        }))
+    }
 
     // خدمات الصور (أكثر من API وأكثر من طريقة إرسال)
     if (isImage) {
@@ -322,4 +426,5 @@ export async function uploadMediaSmart(input, options = {}) {
     }
 }
 
-export default { uploadMediaSmart }
+export { uploadToGitHubRepo }
+export default { uploadMediaSmart, uploadToGitHubRepo }

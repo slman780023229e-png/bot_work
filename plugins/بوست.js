@@ -408,7 +408,7 @@ const handler = async (m, { conn, text }) => {
 ${postText}`,
 
                             thumbnailUrl:
-                                'https://iili.io/oBuH6Qf.jpg',
+                                'https://iili.io/oBAI2Hu.jpg',
 
                             textArgb:
                                 4294967040,
