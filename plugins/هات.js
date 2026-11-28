@@ -24,7 +24,6 @@ function loadEnvFromPossiblePaths() {
         path.resolve(process.cwd(), '.env'),
         path.resolve(process.cwd(), '..', '.env')
     ]
-
     for (const envFile of candidates) {
         try {
             if (!fs.existsSync(envFile)) continue
@@ -44,19 +43,26 @@ function loadEnvFromPossiblePaths() {
                 }
             }
             return envFile
-        } catch {
-            // تجاهل
-        }
+        } catch {}
     }
     return null
 }
 
-// ✦ اختصار الرابط تلقائياً
-async function shortenUrl(longUrl) {
+// ✦ تحويل الرابط الطويل لرابط قصير ينتهي بـ .jpg
+function shortenUrl(longUrl) {
     try {
-        const res = await fetch(`https://is.gd/create.php?format=simple&url=${encodeURIComponent(longUrl)}`)
-        const short = (await res.text()).trim()
-        if (short.startsWith('https://is.gd/')) return short
+        // مثال:
+        // من: https://raw.githubusercontent.com/slman.../-arthur-media/main/haat/arthur_xxx.jpg
+        // إلى: https://cdn.jsdelivr.net/gh/slman.../-arthur-media@main/haat/arthur_xxx.jpg
+        if (longUrl.includes('raw.githubusercontent.com')) {
+            const parts = longUrl.replace('https://raw.githubusercontent.com/', '').split('/')
+            // parts = [owner, repo, branch, ...path]
+            const owner = parts[0]
+            const repo = parts[1]
+            const branch = parts[2]
+            const filePath = parts.slice(3).join('/')
+            return `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${branch}/${filePath}`
+        }
         return longUrl
     } catch {
         return longUrl
@@ -87,7 +93,6 @@ const handler = async (m, { conn }) => {
 
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
-        // اسم قصير للملف عشان الرابط الأصلي يصغر كمان
         const shortName = Math.random().toString(36).slice(2, 8)
         const safeName = `arthur_${shortName}.${ext}`
 
@@ -103,8 +108,7 @@ const handler = async (m, { conn }) => {
                     ? `\n• *ملاحظة GitHub:* ${result.errors[0]}`
                     : ''
 
-            // نختصر الرابط هنا
-            const finalUrl = await shortenUrl(result.url)
+            const finalUrl = shortenUrl(result.url)
 
             return conn.reply(
                 m.chat,
