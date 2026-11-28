@@ -1,6 +1,7 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ أمر تجريبي لرفع الصور والفيديوهات والملفات وتوليد الرابط
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ اختبار مباشر لرفع GitHub وعرض أي خطأ في الواتساب
 
+import fetch from 'node-fetch'
 import { uploadMediaSmart } from '../core/imageUploader.js'
 
 const MIME_EXT = {
@@ -29,43 +30,99 @@ const handler = async (m, { conn }) => {
         )
     }
 
-    await conn.reply(m.chat, '✦ جاري رفع الملف وتوليد الرابط...', m)
+    await conn.reply(m.chat, '✦ جاري الفحص والرفع...', m)
 
     try {
         const buffer = await q.download()
         if (!Buffer.isBuffer(buffer) || !buffer.length) {
-            return conn.reply(m.chat, '✦ تعذر قراءة أو تحميل الملف من الرسالة.', m)
+            return conn.reply(m.chat, '✦ خطأ: تعذر تحميل الملف من الرسالة.', m)
         }
 
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
-        const filename = `arthur_${Date.now()}.${ext}`
+        const safeName = `arthur_${Date.now()}.${ext}`
+        const filePath = `haat/${safeName}`
 
-        const result = await uploadMediaSmart(buffer, {
-            filename,
+        const token = (process.env.GH_MEDIA_TOKEN || '').trim()
+        const owner = (process.env.GH_MEDIA_OWNER || '').trim()
+        const repo = (process.env.GH_MEDIA_REPO || '').trim()
+        const branch = (process.env.GH_MEDIA_BRANCH || 'main').trim()
+
+        let ghReason = ''
+
+        if (!token || !owner || !repo) {
+            ghReason =
+                `متغيرات GitHub غير واصلة للبوت: ` +
+                `TOKEN=${token ? 'موجود' : 'فارغ'} | ` +
+                `OWNER=${owner || 'فارغ'} | ` +
+                `REPO=${repo || 'فارغ'}`
+        } else {
+            try {
+                const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}`
+                const res = await fetch(apiUrl, {
+                    method: 'PUT',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Accept': 'application/vnd.github+json',
+                        'Content-Type': 'application/json',
+                        'User-Agent': 'ARTHUR-BOT'
+                    },
+                    body: JSON.stringify({
+                        message: `upload ${safeName}`,
+                        content: buffer.toString('base64'),
+                        branch
+                    })
+                })
+
+                const data = await res.json().catch(() => ({}))
+                if (res.ok && data?.content?.path) {
+                    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${data.content.path}`
+                    return conn.reply(
+                        m.chat,
+                        `✦ *تم الرفع إلى GitHub بنجاح*\n` +
+                        `• *السيرفر:* GitHub Raw\n` +
+                        `• *المسار:* ${data.content.path}\n` +
+                        `• *الرابط:* ${rawUrl}`,
+                        m
+                    )
+                } else {
+                    ghReason = `HTTP ${res.status} - ${data?.message || 'رفض GitHub بدون رسالة'}`
+                }
+            } catch (e) {
+                ghReason = `Exception: ${e?.message || String(e)}`
+            }
+        }
+
+        // إذا فشل GitHub نرفع للموقع الثاني ونعرض سبب الفشل في الواتساب
+        const fallback = await uploadMediaSmart(buffer, {
+            filename: safeName,
             mime: cleanMime,
             folder: 'haat'
         })
 
-        if (!result?.ok || !result?.url) {
+        if (fallback?.ok && fallback?.url) {
             return conn.reply(
                 m.chat,
-                `✦ فشل الرفع من جميع الخدمات:\n${result?.error || 'خطأ غير معروف'}`,
+                `✦ *تم الرفع عبر السيرفر البديل فقط*\n` +
+                `• *سبب عدم الرفع لـ GitHub:* ${ghReason}\n` +
+                `• *السيرفر:* ${fallback.server}\n` +
+                `• *الطريقة:* ${fallback.method}\n` +
+                `• *الرابط:* ${fallback.url}`,
                 m
             )
         }
 
-        const replyText =
-            `✦ *تم الرفع بنجاح*\n` +
-            `• *السيرفر:* ${result.server}\n` +
-            `• *الطريقة:* ${result.method}\n` +
-            `• *الرابط:* ${result.url}`
-
-        return conn.reply(m.chat, replyText, m)
+        return conn.reply(
+            m.chat,
+            `✦ *فشل الرفع من كل الجهات*\n` +
+            `• *سبب GitHub:* ${ghReason}\n` +
+            `• *البديل:* ${fallback?.error || 'فشل'}`,
+            m
+        )
     } catch (err) {
         return conn.reply(
             m.chat,
-            `✦ حدث خطأ أثناء تنفيذ الأمر:\n${err?.message || err}`,
+            `✦ خطأ في الأمر: ${err?.message || String(err)}`,
             m
         )
     }
