@@ -1,14 +1,22 @@
 // plugins/jadibot.js
 // ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - تنصيب بوت فرعي - كود ثابت ARTHUR78 🤖
 
-import { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, proto, generateWAMessageFromContent } from '@whiskeysockets/baileys'
+import {
+    useMultiFileAuthState,
+    DisconnectReason,
+    fetchLatestWaWebVersion,
+    makeCacheableSignalKeyStore,
+    prepareWAMessageMedia,
+    generateWAMessageFromContent,
+    proto
+} from '@whiskeysockets/baileys'
 import NodeCache from "node-cache"
 import fs from "fs"
 import path from "path"
 import pino from 'pino'
 import chalk from 'chalk'
+import fetch from 'node-fetch'
 import { makeWASocket } from '../core/Prototype_core.js'
-import { Button } from '../core/NIXCODE.js'
 import { fileURLToPath } from 'url'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -106,41 +114,68 @@ async function getRealNumber(m, conn) {
     return ''
 }
 
-// ✅ إرسال الصورة مع زر النسخ باستخدام NIXCODE Button
-async function sendPairingImageWithCopy(conn, chatId, quoted, imageUrl, bodyText, codeToCopy, footerText = '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧') {
+// ✅ رفع الصورة بنفس أسلوب ملف الأوامر
+async function preparePairingImage(conn, url) {
     try {
-        const btn = new Button(conn)
-            .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
-            .setImage(imageUrl)
-            .setBody(bodyText)
-            .setFooter(footerText)
-            .addCopy('📋 نسخ', String(codeToCopy))
-
-        await btn.send(chatId, { quoted })
-    } catch (e) {
-        console.log('[jadibot] NIXCODE Button fallback:', e.message)
-        await conn.sendMessage(chatId, {
-            image: { url: imageUrl },
-            caption: bodyText,
-            footer: footerText
-        }, { quoted })
-
-        const msg = generateWAMessageFromContent(chatId, {
-            viewOnceMessage: {
-                message: {
-                    messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-                    interactiveMessage: proto.Message.InteractiveMessage.fromObject({
-                        body: proto.Message.InteractiveMessage.Body.create({ text: `*📋 جاهز للنسخ:*\n\`\`\`${String(codeToCopy).slice(0, 3500)}\`\`\`` }),
-                        footer: proto.Message.InteractiveMessage.Footer.create({ text: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ⚡' }),
-                        nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-                            buttons: [{ name: "cta_copy", buttonParamsJson: JSON.stringify({ display_text: "📋 نسخ", copy_code: String(codeToCopy) }) }]
-                        })
-                    })
+        const uploadFn = conn.waUploadToServer || conn.uploadFile
+        const uploadOpts = typeof uploadFn === 'function' ? { upload: uploadFn.bind(conn) } : {}
+        try {
+            const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } })
+            if (res.ok) {
+                const buf = Buffer.from(await res.arrayBuffer())
+                if (buf.length) {
+                    return await prepareWAMessageMedia({ image: buf }, uploadOpts)
                 }
             }
-        }, { quoted })
+        } catch {}
+        return await prepareWAMessageMedia({ image: { url } }, uploadOpts)
+    } catch {
+        return null
+    }
+}
 
-        await conn.relayMessage(chatId, msg.message, { messageId: msg.key.id })
+// ✅ إرسال الصورة مع زر النسخ بنفس بنية الرسائل التفاعلية في ملف الأوامر
+async function sendPairingCardWithCopy(conn, m, bodyText, codeToCopy) {
+    const media = await preparePairingImage(conn, PAIRING_IMAGE)
+    const codeStr = String(codeToCopy || FIXED_CODE).trim()
+
+    const interactiveMessage = {
+        body: { text: bodyText },
+        footer: { text: '✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 | الأفضل دائماً ✦' },
+        header: media?.imageMessage ? {
+            title: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓',
+            hasMediaAttachment: true,
+            imageMessage: media.imageMessage
+        } : {
+            title: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓',
+            hasMediaAttachment: false
+        },
+        nativeFlowMessage: {
+            buttons: [
+                {
+                    name: 'cta_copy',
+                    buttonParamsJson: JSON.stringify({
+                        display_text: '📋 نسخ الكود',
+                        copy_code: codeStr
+                    })
+                }
+            ],
+            messageParamsJson: ''
+        }
+    }
+
+    try {
+        const outgoing = generateWAMessageFromContent(
+            m.chat,
+            { viewOnceMessage: { message: { interactiveMessage: proto.Message.InteractiveMessage.fromObject(interactiveMessage) } } },
+            { userJid: conn?.user?.jid || conn?.user?.id, quoted: m }
+        )
+        return await conn.relayMessage(m.chat, outgoing.message, { messageId: outgoing.key.id })
+    } catch {
+        return await conn.sendMessage(m.chat, {
+            image: { url: PAIRING_IMAGE },
+            caption: `${bodyText}\n\n*┃* 📋 ╎ الكود: \`${codeStr}\`\n*◇❐ ═╾⚡╼═ ❐◇*`
+        }, { quoted: m })
     }
 }
 
@@ -172,18 +207,28 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
         // ✅ اذا ما كتب رقم، جيب رقم اللي ارسل الرسالة (اي شخص) تلقائياً
         if (!number) {
             number = await getRealNumber(m, conn)
-            // تأكد انه مو LID
             if (number.startsWith('115') || number.length > 15) number = ''
 
             if (number && isValidPhoneNumber(number)) {
-                await m.reply(`🤖 *تم اخذ رقمك الحقيقي تلقائياً:* ${number}\n⏳ جاري تجهيز البوت الفرعي لك...`)
+                await m.reply(
+`*◇❐ ═╾⚡╼═ ❐◇*
+*┃* 🤖 ╎ تم أخذ رقمك تلقائياً: *${number}*
+*┃* ⏳ ╎ جاري تجهيز البوت الفرعي لك
+*◇❐ ═╾⚡╼═ ❐◇*`
+                )
             } else {
                 number = ''
             }
         }
 
         if (!number) {
-            return m.reply(`🤖 *تـنـصـيـب بـوت فـرعـي*\n\n⚠️ ما قدرت اقرأ رقمك الحقيقي تلقائياً\n\n📌 اكتب رقمك: ${usedPrefix + command} 967780023229`)
+            return m.reply(
+`*◇❐ ═╾⚡╼═ ❐◇*
+*┃* 🤖 ╎ *تـنـصـيـب بـوت فـرعـي*
+*┃* ⚠️ ╎ تعذر قراءة رقمك تلقائياً
+*┃* 📌 ╎ *${usedPrefix + command} 967780023229*
+*◇❐ ═╾⚡╼═ ❐◇*`
+            )
         }
         if (!isValidPhoneNumber(number)) {
             return m.reply(`❌ *رقم غير صالح:* ${number}`)
@@ -200,7 +245,7 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
         gataJBOptions.usedPrefix = usedPrefix
         gataJBOptions.command = command
         gataJBOptions.fromCommand = true
-        await m.reply(`⏳ *جاري تجهيز البوت الفرعي للرقم:* ${number}\n\n🔑 الكود بيكون: *${FIXED_CODE}*`)
+
         gataJadiBot(gataJBOptions, number)
     } catch (e) {
         return m.reply(`❌ خطأ: ${e.message}`)
@@ -254,33 +299,18 @@ export async function gataJadiBot(options, number) {
                     secret = secret?.match(/.{1,4}/g)?.join('-') || secret
 
                     if (m?.chat) {
-                        let msg = `♡⃟⃝ ♡ ☙ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ☙ ♡
-☙ ⃞̸͢𑁃̚ ♡ ⃞̸͢𑁃̚ ☙
-│
-│ ♡ *🤖 تـنـصـيـب بـوت فـرعـي*
-│
-│ ♡ ˖⁺‧₊˚♡˚₊‧⁺˖ ♡
-│ ⚔️ *الـكـود:* ${secret}
-│ 🔑 الكود الثابت: ${FIXED_CODE}
-│
-│ ❄️ *الـخـطـوات:*
-│ ❶ افتح الواتساب على رقم ${number}
-│ ❷ اضغط على الثلاث نقاط
-│ ❸ اضغط على الأجهزة المرتبطة
-│ ❹ اختر ربط برقم الهاتف
-│ ❺ أدخل الكود أعلاه
-│
-♡⃟⃝ ♡ ☙ ☘ ☙ ♡ ♡⃟⃝`
+                        const bodyMsg =
+`*◇❐ ═╾⚡╼═ ❐◇*
+*┃* 🤖 ╎ *تـنـصـيـب بـوت فـرعـي*
+*┃* ⚔️ ╎ الكود: *${secret}*
+*┃* 🔑 ╎ الكود الثابت: *${FIXED_CODE}*
+*┃* 📱 ╎ الرقم: *${number}*
+*┃* ❶ ╎ افتح واتساب على رقمك
+*┃* ❷ ╎ الثلاث نقاط ← الأجهزة المرتبطة
+*┃* ❸ ╎ ربط برقم الهاتف وأدخل الكود
+*◇❐ ═╾⚡╼═ ❐◇*`
 
-                        await sendPairingImageWithCopy(
-                            conn,
-                            m.chat,
-                            m,
-                            PAIRING_IMAGE,
-                            msg,
-                            secret,
-                            '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧'
-                        )
+                        await sendPairingCardWithCopy(conn, m, bodyMsg, secret)
                     }
                     console.log('[jadibot] كود التنصيب للرقم', number, ':', secret)
                 } catch (e) {
@@ -320,7 +350,14 @@ export async function gataJadiBot(options, number) {
                 global.conns.push(sock)
                 console.log(chalk.bold.cyanBright(`\n🟢 ${botName} connected\n`))
                 if (m?.chat) {
-                    await conn.sendMessage(m.chat, { text: `✅ *تــم الاتــصــال بــنــجــاح*\n\n📱 الــرقــم: ${number}\n\n🤖 البوت الفرعي جاهز للعمل` }, { quoted: m })
+                    await conn.sendMessage(m.chat, {
+                        text:
+`*◇❐ ═╾⚡╼═ ❐◇*
+*┃* ✅ ╎ *تـم الاتـصـال بـنـجـاح*
+*┃* 📱 ╎ الرقم: *${number}*
+*┃* 🤖 ╎ البوت الفرعي جاهز للعمل
+*◇❐ ═╾⚡╼═ ❐◇*`
+                    }, { quoted: m })
                 }
             }
         }
