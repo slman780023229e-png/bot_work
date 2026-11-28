@@ -8,6 +8,7 @@ import path from "path"
 import pino from 'pino'
 import chalk from 'chalk'
 import { makeWASocket } from '../core/Prototype_core.js'
+import { Button } from '../core/NIXCODE.js'
 import { fileURLToPath } from 'url'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -105,49 +106,34 @@ async function getRealNumber(m, conn) {
     return ''
 }
 
-// ✅ إرسال الصورة مع زر النسخ في نفس الرسالة
-async function sendImageWithCopyButton(conn, chatId, quoted, imageUrl, bodyText, codeToCopy, footerText = '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧') {
+// ✅ إرسال الصورة مع زر النسخ باستخدام NIXCODE Button
+async function sendPairingImageWithCopy(conn, chatId, quoted, imageUrl, bodyText, codeToCopy, footerText = '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧') {
     try {
-        let imageMessageContent = null
-        try {
-            if (typeof conn.prepareWAMessageMedia === 'function') {
-                const media = await conn.prepareWAMessageMedia(
-                    { image: { url: imageUrl } },
-                    { upload: conn.waUploadToServer }
-                )
-                imageMessageContent = media.imageMessage
-            }
-        } catch {}
+        const btn = new Button(conn)
+            .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
+            .setImage(imageUrl)
+            .setBody(bodyText)
+            .setFooter(footerText)
+            .addCopy('📋 نسخ', String(codeToCopy))
 
-        if (!imageMessageContent) {
-            imageMessageContent = proto.Message.ImageMessage.fromObject({
-                url: imageUrl,
-                jpegThumbnail: null
-            })
-        }
+        await btn.send(chatId, { quoted })
+    } catch (e) {
+        console.log('[jadibot] NIXCODE Button fallback:', e.message)
+        await conn.sendMessage(chatId, {
+            image: { url: imageUrl },
+            caption: bodyText,
+            footer: footerText
+        }, { quoted })
 
         const msg = generateWAMessageFromContent(chatId, {
             viewOnceMessage: {
                 message: {
                     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
                     interactiveMessage: proto.Message.InteractiveMessage.fromObject({
-                        body: proto.Message.InteractiveMessage.Body.create({ text: bodyText }),
-                        footer: proto.Message.InteractiveMessage.Footer.create({ text: footerText }),
-                        header: proto.Message.InteractiveMessage.Header.create({
-                            title: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓',
-                            hasMediaAttachment: true,
-                            imageMessage: imageMessageContent
-                        }),
+                        body: proto.Message.InteractiveMessage.Body.create({ text: `*📋 جاهز للنسخ:*\n\`\`\`${String(codeToCopy).slice(0, 3500)}\`\`\`` }),
+                        footer: proto.Message.InteractiveMessage.Footer.create({ text: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ⚡' }),
                         nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-                            buttons: [
-                                {
-                                    name: "cta_copy",
-                                    buttonParamsJson: JSON.stringify({
-                                        display_text: "📋 نسخ الكود",
-                                        copy_code: codeToCopy
-                                    })
-                                }
-                            ]
+                            buttons: [{ name: "cta_copy", buttonParamsJson: JSON.stringify({ display_text: "📋 نسخ", copy_code: String(codeToCopy) }) }]
                         })
                     })
                 }
@@ -155,12 +141,6 @@ async function sendImageWithCopyButton(conn, chatId, quoted, imageUrl, bodyText,
         }, { quoted })
 
         await conn.relayMessage(chatId, msg.message, { messageId: msg.key.id })
-    } catch {
-        await conn.sendMessage(chatId, {
-            image: { url: imageUrl },
-            caption: `${bodyText}\n\n📋 *الكود للنسخ:* \`${codeToCopy}\``,
-            footer: footerText
-        }, { quoted })
     }
 }
 
@@ -292,7 +272,7 @@ export async function gataJadiBot(options, number) {
 │
 ♡⃟⃝ ♡ ☙ ☘ ☙ ♡ ♡⃟⃝`
 
-                        await sendImageWithCopyButton(
+                        await sendPairingImageWithCopy(
                             conn,
                             m.chat,
                             m,
