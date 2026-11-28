@@ -59,14 +59,25 @@ function cleanName(raw) {
     return name
 }
 
-// ✦ التعديل المهم: نحول اي رابط طويل لرابط الوركر المختصر
+// ✦ التعديل المزبوط: ناخذ الاسم الحقيقي من رابط الرفع نفسه، مو من safeName
+function getRealFileName(longUrl) {
+    try {
+        if (!longUrl) return null
+        if (longUrl.includes('haat/')) {
+            return longUrl.split('haat/').pop().split('?')[0].split('/').pop()
+        }
+        return longUrl.split('/').pop().split('?')[0]
+    } catch {
+        return null
+    }
+}
+
 function shortenUrl(longUrl, safeName) {
     try {
+        // الاولوية للاسم الحقيقي اللي في الرابط - هذا فيه رقم 1795898324887_
+        const realName = getRealFileName(longUrl)
+        if (realName) return WORKER_URL + '/' + realName
         if (safeName) return WORKER_URL + '/' + safeName
-        if (longUrl.includes('haat/')) {
-            const file = longUrl.split('haat/').pop().split('?')[0]
-            return WORKER_URL + '/' + file
-        }
         return longUrl
     } catch {
         return longUrl
@@ -107,12 +118,14 @@ const handler = async (m, { conn, text }) => {
                 result.server !== 'GitHub Raw' && result.errors?.length
                     ? `\n• *ملاحظة GitHub:* ${result.errors[0]}`
                     : ''
+            // ✦ هنا التعديل: نطلع الاسم الحقيقي اللي ترفع فيه فعلا في جيت هب
+            const realFileName = getRealFileName(result.url) || safeName
             const finalUrl = shortenUrl(result.url, safeName)
             return conn.reply(
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
                 `• *السيرفر:* ${result.server}\n` +
-                `• *الاسم:* ${safeName}` +
+                `• *الاسم:* ${realFileName}` +
                 ghErrorNote +
                 `\n• *الرابط:* ${finalUrl}`,
                 m
