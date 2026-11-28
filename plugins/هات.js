@@ -51,6 +51,18 @@ function loadEnvFromPossiblePaths() {
     return null
 }
 
+// ✦ اختصار الرابط تلقائياً
+async function shortenUrl(longUrl) {
+    try {
+        const res = await fetch(`https://is.gd/create.php?format=simple&url=${encodeURIComponent(longUrl)}`)
+        const short = (await res.text()).trim()
+        if (short.startsWith('https://is.gd/')) return short
+        return longUrl
+    } catch {
+        return longUrl
+    }
+}
+
 const handler = async (m, { conn }) => {
     const q = m.quoted ? m.quoted : m
     const mime = (q.msg || q).mimetype || q.mediaType || ''
@@ -75,7 +87,9 @@ const handler = async (m, { conn }) => {
 
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
-        const safeName = `arthur_${Date.now()}.${ext}`
+        // اسم قصير للملف عشان الرابط الأصلي يصغر كمان
+        const shortName = Math.random().toString(36).slice(2, 8)
+        const safeName = `arthur_${shortName}.${ext}`
 
         const result = await uploadMediaSmart(buffer, {
             filename: safeName,
@@ -89,6 +103,9 @@ const handler = async (m, { conn }) => {
                     ? `\n• *ملاحظة GitHub:* ${result.errors[0]}`
                     : ''
 
+            // نختصر الرابط هنا
+            const finalUrl = await shortenUrl(result.url)
+
             return conn.reply(
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
@@ -96,7 +113,7 @@ const handler = async (m, { conn }) => {
                 `• *الطريقة:* ${result.method}` +
                 (result.path ? `\n• *المسار:* ${result.path}` : '') +
                 ghErrorNote +
-                `\n• *الرابط:* ${result.url}`,
+                `\n• *الرابط:* ${finalUrl}`,
                 m
             )
         }
