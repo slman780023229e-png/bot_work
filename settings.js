@@ -10,7 +10,9 @@ import axios from 'axios'
 import moment from 'moment-timezone'
 
 //حط lid بتاعك من امر lid
-global.owner = ['185899757400132', '233144431206490', '135974805860531', '116853997338673']
+global.owner = ['185899757400132', '233144431206490', '135974805860531',
+  '63188330643482',
+ '116853997338673']
 
 // ========== المطورين ==========
 global.mods = []
@@ -37,12 +39,12 @@ global.multiplier = 85
 global.botNumberCode = "967783028397"
 
 // روابط  السوشيال ميديا بتاعتي 
-global.yt = 'https://www.youtube.com/@kaneki-n2x'
-global.ig = 'https://www.instagram.com/kanie_226?igsi=YWpjd2IxOTd6MnJy'
-global.md = 'https://www.instagram.com/kanie_226?igsi=YWpjd2IxOTd6MnJy'
-global.fb = 'https://www.facebook.com/share/1CxEMXw5H5/'
-global.tk = 'https://www.tiktok.com/@5trua5?_r=1&_t=ZS-97C5LgOJgX6'
-global.paypal = 'https://paypal.me/Prototype'
+global.yt = 'https://'
+global.ig = 'https://'
+global.md = 'https://'
+global.fb = 'https://'
+global.tk = 'https//'
+global.paypal = 'hh'
 global.soporteGB = ''
 
 //  ٤١٤×٧٣٦ صور الخطاء لو عايز تغيره بس عشان تكون عارف لزما تكون الصور بي ابعاد مثلا
