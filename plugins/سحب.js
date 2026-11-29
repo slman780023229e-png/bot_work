@@ -101,32 +101,36 @@ function gh() {
     }
 }
 
+// ✦ القائمة الجديدة - تجيب كل الملفات من كل المجلدات
 async function listGithubFiles() {
     const { token, owner, repo, branch } = gh()
     if (!token || !owner || !repo) throw new Error('غيت هاب مو مضبوط في env')
     const headers = { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'User-Agent': 'ArthurBot/2.0' }
+
+    // نجيب شجرة الملفات كلها - كل المجلدات دفعة وحدة
+    const treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`
+    const res = await fetch(treeUrl, { headers })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(data?.message || `GitHub: HTTP ${res.status}`)
+
     let all = []
-    for (const folder of ['uploads', '']) {
-        try {
-            const url = folder
-                ? `https://api.github.com/repos/${owner}/${repo}/contents/${folder}?ref=${branch}`
-                : `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}`
-            const res = await fetch(url, { headers })
-            const data = await res.json().catch(() => null)
-            if (!Array.isArray(data)) continue
-            for (const f of data) {
-                if (f.type === 'file') all.push({ name: f.name, path: f.path, sha: f.sha, size: f.size })
-                if (f.type === 'dir' && folder === 'uploads') {
-                    try {
-                        const r2 = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${f.path}?ref=${branch}`, { headers })
-                        const d2 = await r2.json().catch(() => null)
-                        if (Array.isArray(d2)) for (const ff of d2) if (ff.type === 'file') all.push({ name: ff.name, path: ff.path, sha: ff.sha, size: ff.size })
-                    } catch {}
-                }
-            }
-            if (all.length) break
-        } catch {}
+    if (Array.isArray(data?.tree)) {
+        for (const f of data.tree) {
+            if (f.type !== 'blob') continue
+            if (f.path === '.gitkeep' || f.path.endsWith('/.gitkeep')) continue
+            const name = f.path.split('/').pop()
+            all.push({ name, path: f.path, sha: f.sha, size: f.size || 0 })
+        }
     }
+
+    // لو الشجرة فاضية، نجرب الطريقة القديمة
+    if (!all.length) {
+        const url = `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}`
+        const r2 = await fetch(url, { headers })
+        const d2 = await r2.json().catch(() => null)
+        if (Array.isArray(d2)) for (const f of d2) if (f.type === 'file') all.push({ name: f.name, path: f.path, sha: f.sha, size: f.size })
+    }
+
     all.sort((a, b) => b.name.localeCompare(a.name))
     return all
 }
@@ -154,7 +158,8 @@ async function handleDelete(m, conn, text) {
             const all = await listGithubFiles()
             if (!all.length) return conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* 📂 غيت هاب فاضي، ما فيه ملفات.\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
             let msg = `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* 🗑️ *قائمة غيت هاب - ${all.length} ملف*\n*┃*\n`
-            all.slice(0, 30).forEach((f, i) => { msg += `*┃* ${i + 1}. ${f.name}\n` })
+            all.slice(0, 50).forEach((f, i) => { msg += `*┃* ${i + 1}. ${f.name}\n` })
+            if (all.length > 50) msg += `*┃* ... وباقي ${all.length - 50} ملف\n`
             msg += `*┃*\n*┃* • للحذف: *.حذف_سحب 1*\n*┃* • لحذف الكل: *.حذف_سحب الكل*\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`
             return conn.reply(m.chat, msg, m)
         } catch (e) {
@@ -309,13 +314,11 @@ async function handleUpload(m, conn, text) {
     }
 }
 
-// ============ ✦ الموجه الرئيسي - يفرق بين سحب وحذف ✦ ============
+// ============ ✦ الموجه الرئيسي ✦ ============
 const handler = async (m, { conn, text, command }) => {
-    // نعرف الأمر من النص نفسه عشان يشتغل في كل البوتات
     const body = (m.text || m.msg?.text || m.msg?.caption || '').trim()
     const firstWord = body.replace(/^[.,!\/]/, '').split(/\s+/)[0]?.toLowerCase() || ''
     const cmd = (command || firstWord || '').toLowerCase().replace(/[-_]/g, '_')
-
     if (cmd === 'حذف_سحب' || firstWord === 'حذف_سحب' || firstWord === 'حذف-سحب') {
         return handleDelete(m, conn, text)
     }
