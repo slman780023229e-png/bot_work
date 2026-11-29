@@ -1,9 +1,12 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع + اختصار تلقائي من موقع خارجي - بدون وركر
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع + الوركر هو المختصر
 
 import fs from 'fs'
 import path from 'path'
 import { uploadMediaSmart } from '../core/imageUploader.js'
+
+// ✦ رابط الوركر ثابت هنا - لا تغيره
+const WORKER_URL = 'https://arthur.slman780023229e.workers.dev'
 
 const MIME_EXT = {
     'image/jpeg': 'jpg',
@@ -57,37 +60,14 @@ function cleanName(raw) {
     return name
 }
 
-// ✦ اختصار الرابط من مواقع مجانية - بدون مفتاح وبدون وركر
-async function shortenLink(longUrl) {
-    const encoded = encodeURIComponent(longUrl)
-
-    // 1 - is.gd - اسرع واحد
+// ✦ الوركر هو المختصر
+function shortenLink(longUrl) {
     try {
-        const r1 = await fetch(`https://is.gd/create.php?format=simple&url=${encoded}`)
-        const t1 = (await r1.text()).trim()
-        if (r1.ok && t1.startsWith('https://is.gd/')) return t1
-    } catch {}
-
-    // 2 - tinyurl
-    try {
-        const r2 = await fetch(`https://tinyurl.com/api-create.php?url=${encoded}`)
-        const t2 = (await r2.text()).trim()
-        if (r2.ok && t2.startsWith('https://tinyurl.com/')) return t2
-    } catch {}
-
-    // 3 - cleanuri
-    try {
-        const r3 = await fetch('https://cleanuri.com/api/v1/shorten', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `url=${encoded}`
-        })
-        const j3 = await r3.json().catch(() => null)
-        if (j3?.result_url) return j3.result_url
-    } catch {}
-
-    // اذا كلهم فشلوا، نرجع الرابط الاصلي
-    return longUrl
+        const fileName = longUrl.split('/').pop().split('?')[0]
+        if (!fileName) return longUrl
+        if (longUrl.includes('/haat/')) return `${WORKER_URL}/haat/${fileName}`
+        return `${WORKER_URL}/${fileName}`
+    } catch { return longUrl }
 }
 
 const handler = async (m, { conn, text }) => {
@@ -122,18 +102,14 @@ const handler = async (m, { conn, text }) => {
         })
 
         if (result?.ok && result?.url) {
-            await conn.reply(m.chat, '✦ تم الرفع، جاري اختصار الرابط...', m)
-            // ✦ هنا يروح يختصر الرابط من موقع خارجي
-            const shortUrl = await shortenLink(result.url)
-            const isShortened = shortUrl !== result.url
+            const shortUrl = shortenLink(result.url)
             return conn.reply(
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
                 `• *السيرفر:* ${result.server}\n` +
                 `• *الاسم:* ${safeName}\n` +
-                `• *الرابط:* ${shortUrl}` +
-                (isShortened ? `` : `\n• *ملاحظة:* تعذر الاختصار، هذا الرابط الأصلي`) +
-                `\n• *الرابط الأصلي:* ${result.url}`,
+                `• *الرابط:* ${shortUrl}\n` +
+                `• *الرابط الأصلي:* ${result.url}`,
                 m
             )
         }
