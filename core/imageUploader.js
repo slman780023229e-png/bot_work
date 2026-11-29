@@ -1,5 +1,5 @@
 // core/imageUploader.js
-// ✦ ARTHUR BOT ✦ محرك رفع - 16 موقع مرتب من الأفضل للأسوأ
+// ✦ ARTHUR BOT ✦ محرك رفع - 16 موقع مرتب من الأفضل للأسوأ - نسخة 2 مظبوطة
 // 1=GitHub 2=ImgBB 3=Catbox 4=Postimages 5=Freeimage 6=Imgur 7=Telegraph 8=Pomf 9=0x0 10=Uguu 11=Pixeldrain 12=TmpFiles 13=Transfer 14=File.io 15=Gofile 16=Litterbox
 
 import fetch from 'node-fetch'
@@ -46,7 +46,6 @@ const USER_AGENTS = [
     'ArthurBot/2.0'
 ]
 
-// ✦ خريطة الأرقام - من الأفضل للأسوأ
 export const SERVER_MAP = {
     '1': 'github', '2': 'imgbb', '3': 'catbox', '4': 'postimages',
     '5': 'freeimage', '6': 'imgur', '7': 'telegraph', '8': 'pomf',
@@ -58,6 +57,25 @@ export const SERVER_NAMES = {
     freeimage: 'Freeimage', imgur: 'Imgur', telegraph: 'Telegraph', pomf: 'Pomf',
     '0x0': '0x0.st', uguu: 'Uguu', pixeldrain: 'Pixeldrain', tmpfiles: 'TmpFiles',
     transfer: 'Transfer.sh', fileio: 'File.io', gofile: 'Gofile', litterbox: 'Litterbox'
+}
+
+// ✦ توحيد اسم السيرفر - يقبل رقم 16 أو اسم litterbox أو Litterbox
+function normalizeServerName(raw) {
+    if (raw === undefined || raw === null) return ''
+    let s = String(raw).trim().toLowerCase()
+    if (!s) return ''
+    if (SERVER_MAP[s]) return SERVER_MAP[s]
+    // أسماء بديلة
+    const aliases = {
+        'github raw': 'github', 'github': 'github', 'gh': 'github',
+        'imgbb': 'imgbb', 'catbox': 'catbox', 'catbox.moe': 'catbox',
+        'postimages': 'postimages', 'freeimage': 'freeimage', 'freeimage.host': 'freeimage',
+        'imgur': 'imgur', 'telegraph': 'telegraph', 'pomf': 'pomf', 'pomf2': 'pomf',
+        '0x0': '0x0', '0x0.st': '0x0', 'uguu': 'uguu', 'pixeldrain': 'pixeldrain',
+        'tmpfiles': 'tmpfiles', 'transfer': 'transfer', 'transfer.sh': 'transfer',
+        'fileio': 'fileio', 'file.io': 'fileio', 'gofile': 'gofile', 'litterbox': 'litterbox'
+    }
+    return aliases[s] || s
 }
 
 async function buildProxyAgent(proxyUrl) {
@@ -250,7 +268,6 @@ async function uploadTmpFiles(buffer, filename, mime, agent, timeoutMs) {
     return { url: direct, server: 'TmpFiles', method: 'multipart-file' }
 }
 
-// ✦ مواقع جديدة - 11 / 13 / 14 / 15
 // 11) Pixeldrain
 async function uploadPixeldrain(buffer, filename, mime, agent, timeoutMs) {
     const form = new FormData(); form.append('file', buffer, { filename, contentType: mime, knownLength: buffer.length })
@@ -259,14 +276,14 @@ async function uploadPixeldrain(buffer, filename, mime, agent, timeoutMs) {
     if (!res.ok || !id) throw new Error(`Pixeldrain: ${res.status}`)
     return { url: `https://pixeldrain.com/u/${id}`, server: 'Pixeldrain', method: 'api-file' }
 }
-// 13) Transfer.sh - 14 يوم
+// 13) Transfer.sh
 async function uploadTransfer(buffer, filename, mime, agent, timeoutMs) {
     const res = await fetchWithTimeout(`https://transfer.sh/${encodeURIComponent(filename)}`, { method: 'PUT', body: buffer, ...(agent ? { agent } : {}), headers: { 'Content-Type': mime, 'User-Agent': USER_AGENTS[0] } }, timeoutMs)
     const txt = (await res.text()).trim()
     if (!res.ok || !/^https?:\/\//i.test(txt)) throw new Error(`Transfer.sh: ${res.status}`)
     return { url: txt, server: 'Transfer.sh', method: 'put-file' }
 }
-// 14) File.io - تحميل مرة وحدة
+// 14) File.io
 async function uploadFileIo(buffer, filename, mime, agent, timeoutMs) {
     const form = new FormData(); form.append('file', buffer, { filename, contentType: mime, knownLength: buffer.length })
     const res = await fetchWithTimeout('https://file.io', { method: 'POST', body: form, ...(agent ? { agent } : {}), headers: { ...form.getHeaders(), 'User-Agent': USER_AGENTS[0] } }, timeoutMs)
@@ -290,7 +307,6 @@ export async function uploadMediaSmart(input, options = {}) {
     const freeimageKey = String(options.freeimageKey ?? DEFAULT_FREEIMAGE_KEY()).trim()
     const userhash = String(options.userhash ?? DEFAULT_USERHASH()).trim()
     const proxyUrl = String(options.proxyUrl ?? DEFAULT_PROXY_URL()).trim()
-    const sourceUrl = String(options.sourceUrl || '').trim()
     const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
     const agent = await buildProxyAgent(proxyUrl)
     const imgurId = String(options.imgurClientId ?? DEFAULT_IMGUR_CLIENT_ID()).trim()
@@ -300,9 +316,20 @@ export async function uploadMediaSmart(input, options = {}) {
     const ghBranch = String(options.ghBranch ?? DEFAULT_GH_BRANCH()).trim() || 'main'
     const errors = []
 
-    // ✦ لو المستخدم اختار رقم معين، نروح له بس
-    const forcedKey = String(options.serverIndex || options.forceServer || options.server || options.preferredServer || '').trim().toLowerCase()
-    const forcedName = SERVER_MAP[forcedKey] || forcedKey
+    // ✦ النسخة 2: ناخذ أول قيمة مو فاضية من كل الحقول، ونوحدها
+    // مهم: ندور على الرقم أولاً، لأنه هو الأكيد
+    const candidates = [options.serverIndex, options.forceServer, options.server, options.preferredServer]
+    let forcedName = ''
+    let forcedRaw = ''
+    for (const c of candidates) {
+        if (c === undefined || c === null) continue
+        const s = String(c).trim()
+        if (!s) continue
+        // لو لقي رقم 1-16 ناخذه على طول ونوقف
+        if (/^(1[0-6]|[1-9])$/.test(s)) { forcedRaw = s; forcedName = SERVER_MAP[s]; break }
+        // غير كذا ناخذ أول اسم
+        if (!forcedName) { forcedRaw = s; forcedName = normalizeServerName(s) }
+    }
 
     if (typeof input === 'string' && /^https?:\/\//i.test(input.trim())) {
         const cleanUrl = input.trim()
@@ -325,7 +352,6 @@ export async function uploadMediaSmart(input, options = {}) {
     const mime = options.mime || 'image/jpeg'
     const isImage = mime.startsWith('image/')
 
-    // ✦ بناء القائمة مرتبة من الأفضل للأسوأ
     const all = []
     if (ghToken && ghOwner && ghRepo) all.push({ key: 'github', run: () => uploadToGitHubRepo(buffer, { filename, folder: options.folder || 'uploads', ghToken, ghOwner, ghRepo, ghBranch, agent, timeoutMs }) })
     if (isImage) {
@@ -349,14 +375,14 @@ export async function uploadMediaSmart(input, options = {}) {
     all.push({ key: 'gofile', run: () => uploadGofile(buffer, filename, mime, agent, timeoutMs) })
     all.push({ key: 'litterbox', run: () => uploadLitterbox(buffer, filename, mime, agent, timeoutMs, '72h') })
 
-    // ✦ لو اختار رقم، نجرب بس ذاك الموقع
+    // ✦ النسخة 2: لو اختار رقم، نجرب بس ذاك الموقع - وما نرجع لغيت هاب أبداً
     let providers = all
-    if (forcedName && SERVER_MAP[forcedKey]) {
-        providers = all.filter(p => p.key === forcedName)
-        if (!providers.length) return { ok: false, error: `السيرفر رقم ${forcedKey} (${forcedName}) مو متاح لهذا النوع`, errors }
-    } else if (forcedName && forcedName !== '') {
-        providers = all.filter(p => p.key === forcedName)
-        if (providers.length) { /* اختار بالاسم */ } else providers = all
+    if (forcedName) {
+        const filtered = all.filter(p => p.key === forcedName)
+        if (!filtered.length) {
+            return { ok: false, error: `السيرفر ${forcedName} (${forcedRaw}) مو متاح لهذا النوع من الملفات`, errors }
+        }
+        providers = filtered
     }
 
     for (const p of providers) {
