@@ -27,7 +27,7 @@ if (!(global.conns instanceof Array)) global.conns = []
 
 // ✅ الكود الثابت حقك
 const FIXED_CODE = 'ARTHUR78' // ارثر + 78
-const PAIRING_IMAGE = 'https://files.catbox.moe/81wrja.jpg'
+const PAIRING_IMAGE = 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/bot/arthur_ra2m47.jpg'
 
 function extractNumber(input) {
     let cleaned = String(input || '').replace(/[\s\-\(\)\.]/g, '')
