@@ -5,7 +5,7 @@ import { ButtonV2 } from '../core/NIXCODE.js'
 
 let handler = async (m, { conn }) => {
 
-    const imageUrl = 'https://gofile.io/d/Cbb7GWIi'
+    const imageUrl = 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/bot/arthur_lojttn.jpg'
 
     await new ButtonV2(conn)
         .setBody(global.botName)
