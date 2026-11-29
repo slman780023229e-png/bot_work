@@ -1,6 +1,7 @@
 // core/imageUploader.js
-// ✦ ARTHUR BOT ✦ محرك رفع - 16 موقع مرتب من الأفضل للأسوأ - نسخة 2 مظبوطة
+// ✦ ARTHUR BOT ✦ محرك رفع - 16 موقع مرتب من الأفضل للأسوأ - نسخة كاملة مظبوطة
 // 1=GitHub 2=ImgBB 3=Catbox 4=Postimages 5=Freeimage 6=Imgur 7=Telegraph 8=Pomf 9=0x0 10=Uguu 11=Pixeldrain 12=TmpFiles 13=Transfer 14=File.io 15=Gofile 16=Litterbox
+// GitHub: مجلد bot + زيادة تلقائية arthur.jpg -> arthur1.jpg -> arthur2.jpg
 
 import fetch from 'node-fetch'
 import FormData from 'form-data'
@@ -59,13 +60,11 @@ export const SERVER_NAMES = {
     transfer: 'Transfer.sh', fileio: 'File.io', gofile: 'Gofile', litterbox: 'Litterbox'
 }
 
-// ✦ توحيد اسم السيرفر - يقبل رقم 16 أو اسم litterbox أو Litterbox
 function normalizeServerName(raw) {
     if (raw === undefined || raw === null) return ''
     let s = String(raw).trim().toLowerCase()
     if (!s) return ''
     if (SERVER_MAP[s]) return SERVER_MAP[s]
-    // أسماء بديلة
     const aliases = {
         'github raw': 'github', 'github': 'github', 'gh': 'github',
         'imgbb': 'imgbb', 'catbox': 'catbox', 'catbox.moe': 'catbox',
@@ -96,7 +95,7 @@ async function runWithRetry(fn, retries = 1, delayMs = 700) {
     throw lastErr
 }
 
-// 1) GitHub
+// 1) GitHub - مجلد bot + زيادة تلقائية: arthur.jpg -> arthur1.jpg -> arthur2.jpg
 export async function uploadToGitHubRepo(buffer, options = {}) {
     const token = String(options.ghToken ?? DEFAULT_GH_TOKEN()).trim()
     const owner = String(options.ghOwner ?? DEFAULT_GH_OWNER()).trim()
@@ -105,11 +104,36 @@ export async function uploadToGitHubRepo(buffer, options = {}) {
     const agent = options.agent
     const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
     if (!token || !owner || !repo) throw new Error('GitHub: ضع GH_MEDIA_TOKEN و GH_MEDIA_OWNER و GH_MEDIA_REPO في env')
-    const safeName = String(options.filename || `arthur_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_')
-    const folder = String(options.folder || 'uploads').replace(/^\/+|\/+$/g, '')
-    const encodedPath = (folder ? `${folder}/${Date.now()}_${safeName}` : `${Date.now()}_${safeName}`).split('/').map(part => encodeURIComponent(part)).join('/')
+
+    const safeNameRaw = String(options.filename || `arthur_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_')
+    const folder = String(options.folder || 'bot').replace(/^\/+|\/+$/g, '') || 'bot'
+
+    const dotIdx = safeNameRaw.lastIndexOf('.')
+    const base = dotIdx > 0 ? safeNameRaw.slice(0, dotIdx) : safeNameRaw
+    const ext = dotIdx > 0 ? safeNameRaw.slice(dotIdx) : ''
+
+    const headers = { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'User-Agent': USER_AGENTS[2] }
+
+    // ✦ ندور على اسم فاضي: arthur.jpg، لو موجود نجرب arthur1.jpg، بعدين arthur2.jpg...
+    let finalName = safeNameRaw
+    for (let i = 0; i <= 999; i++) {
+        const tryName = i === 0 ? `${base}${ext}` : `${base}${i}${ext}`
+        const tryPath = folder ? `${folder}/${tryName}` : tryName
+        const tryEncoded = tryPath.split('/').map(part => encodeURIComponent(part)).join('/')
+        const checkUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${tryEncoded}`
+        try {
+            const checkRes = await fetchWithTimeout(checkUrl, { method: 'GET', ...(agent ? { agent } : {}), headers }, timeoutMs)
+            if (checkRes.status === 404) { finalName = tryName; break }
+            if (checkRes.ok) continue
+            finalName = tryName; break
+        } catch { finalName = tryName; break }
+    }
+
+    const cleanPath = folder ? `${folder}/${finalName}` : finalName
+    const encodedPath = cleanPath.split('/').map(part => encodeURIComponent(part)).join('/')
     const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`
-    const res = await fetchWithTimeout(apiUrl, { method: 'PUT', ...(agent ? { agent } : {}), headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': USER_AGENTS[2] }, body: JSON.stringify({ message: `upload ${safeName} via ARTHUR BOT`, content: buffer.toString('base64'), branch }) }, timeoutMs)
+
+    const res = await fetchWithTimeout(apiUrl, { method: 'PUT', ...(agent ? { agent } : {}), headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `upload ${finalName} via ARTHUR BOT`, content: buffer.toString('base64'), branch }) }, timeoutMs)
     const data = await res.json().catch(() => null)
     if (!res.ok || !data?.content?.path) throw new Error(`GitHub: ${data?.message || `HTTP ${res.status}`}`)
     const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${data.content.path}`
@@ -316,8 +340,7 @@ export async function uploadMediaSmart(input, options = {}) {
     const ghBranch = String(options.ghBranch ?? DEFAULT_GH_BRANCH()).trim() || 'main'
     const errors = []
 
-    // ✦ النسخة 2: ناخذ أول قيمة مو فاضية من كل الحقول، ونوحدها
-    // مهم: ندور على الرقم أولاً، لأنه هو الأكيد
+    // ✦ ناخذ أول قيمة مو فاضية، ونفضل الرقم 1-16 دايماً
     const candidates = [options.serverIndex, options.forceServer, options.server, options.preferredServer]
     let forcedName = ''
     let forcedRaw = ''
@@ -325,9 +348,7 @@ export async function uploadMediaSmart(input, options = {}) {
         if (c === undefined || c === null) continue
         const s = String(c).trim()
         if (!s) continue
-        // لو لقي رقم 1-16 ناخذه على طول ونوقف
         if (/^(1[0-6]|[1-9])$/.test(s)) { forcedRaw = s; forcedName = SERVER_MAP[s]; break }
-        // غير كذا ناخذ أول اسم
         if (!forcedName) { forcedRaw = s; forcedName = normalizeServerName(s) }
     }
 
@@ -353,7 +374,7 @@ export async function uploadMediaSmart(input, options = {}) {
     const isImage = mime.startsWith('image/')
 
     const all = []
-    if (ghToken && ghOwner && ghRepo) all.push({ key: 'github', run: () => uploadToGitHubRepo(buffer, { filename, folder: options.folder || 'uploads', ghToken, ghOwner, ghRepo, ghBranch, agent, timeoutMs }) })
+    if (ghToken && ghOwner && ghRepo) all.push({ key: 'github', run: () => uploadToGitHubRepo(buffer, { filename, folder: options.folder || 'bot', ghToken, ghOwner, ghRepo, ghBranch, agent, timeoutMs }) })
     if (isImage) {
         if (imgbbKey) { all.push({ key: 'imgbb', run: () => uploadImgBBBase64(buffer, imgbbKey, agent, timeoutMs) }); all.push({ key: 'imgbb', run: () => uploadImgBBMultipart(buffer, filename, mime, imgbbKey, agent, timeoutMs) }) }
     }
@@ -375,7 +396,7 @@ export async function uploadMediaSmart(input, options = {}) {
     all.push({ key: 'gofile', run: () => uploadGofile(buffer, filename, mime, agent, timeoutMs) })
     all.push({ key: 'litterbox', run: () => uploadLitterbox(buffer, filename, mime, agent, timeoutMs, '72h') })
 
-    // ✦ النسخة 2: لو اختار رقم، نجرب بس ذاك الموقع - وما نرجع لغيت هاب أبداً
+    // ✦ لو اختار رقم، نجرب بس ذاك الموقع - وما نرجع لغيت هاب أبداً
     let providers = all
     if (forcedName) {
         const filtered = all.filter(p => p.key === forcedName)
