@@ -1,12 +1,14 @@
 // plugins/هات.js
-// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع + الوركر هو المختصر
+// ✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✦ رفع + اختصار عبر الوركر
 
 import fs from 'fs'
 import path from 'path'
 import { uploadMediaSmart } from '../core/imageUploader.js'
 
-// ✦ رابط الوركر ثابت هنا - لا تغيره
+// ✦ رابط الوركر - ثابت هنا
 const WORKER_URL = 'https://arthur.slman780023229e.workers.dev'
+// ✦ رابط الموقع الرئيسي - لو تبيه
+const SITE_URL = 'https://arthur.slman780023229e.workers.dev'
 
 const MIME_EXT = {
     'image/jpeg': 'jpg',
@@ -19,34 +21,8 @@ const MIME_EXT = {
     'video/quicktime': 'mov',
     'audio/mpeg': 'mp3',
     'audio/ogg': 'ogg',
-    'application/pdf': 'pdf'
-}
-
-function loadEnvFromPossiblePaths() {
-    const candidates = [
-        path.resolve(process.cwd(), '.env'),
-        path.resolve(process.cwd(), '..', '.env')
-    ]
-    for (const envFile of candidates) {
-        try {
-            if (!fs.existsSync(envFile)) continue
-            const lines = fs.readFileSync(envFile, 'utf-8').split(/\r?\n/)
-            for (const line of lines) {
-                const trimmed = line.trim()
-                if (!trimmed || trimmed.startsWith('#')) continue
-                const eqIdx = trimmed.indexOf('=')
-                if (eqIdx === -1) continue
-                const key = trimmed.slice(0, eqIdx).trim()
-                let val = trimmed.slice(eqIdx + 1).trim()
-                if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-                    val = val.slice(1, -1)
-                }
-                if (key && !process.env[key]) process.env[key] = val
-            }
-            return envFile
-        } catch {}
-    }
-    return null
+    'application/pdf': 'pdf',
+    'application/zip': 'zip'
 }
 
 function cleanName(raw) {
@@ -60,13 +36,14 @@ function cleanName(raw) {
     return name
 }
 
-// ✦ الوركر هو المختصر
+// ✦ الاختصار عبر الوركر - يشتغل فوراً
 function shortenLink(longUrl) {
     try {
         const fileName = longUrl.split('/').pop().split('?')[0]
         if (!fileName) return longUrl
-        if (longUrl.includes('/haat/')) return `${WORKER_URL}/haat/${fileName}`
-        return `${WORKER_URL}/${fileName}`
+        const t = Date.now()
+        // كل الملفات في مجلد haat
+        return `${WORKER_URL}/haat/${fileName}?t=${t}`
     } catch { return longUrl }
 }
 
@@ -76,29 +53,33 @@ const handler = async (m, { conn, text }) => {
     if (!mime || /text|conversation/i.test(mime)) {
         return conn.reply(
             m.chat,
-            '✦ أرسل صورة أو فيديو أو ملف، أو رد على رسالة فيها وسائط واكتب *.هات*\n\n• بدون اسم: *.هات*\n• باسم على كيفك: *.هات ارثر*',
+            '✦ *أرسل صورة أو فيديو أو ملف، أو رد على رسالة فيها وسائط واكتب .هات*\n\n' +
+            '• بدون اسم: *.هات*\n' +
+            '• باسم على كيفك: *.هات ارثر*\n' +
+            '• الموقع: ' + SITE_URL,
             m
         )
     }
-    await conn.reply(m.chat, '✦ جاري الفحص والرفع...', m)
+
+    await conn.reply(m.chat, '✦ جاري الرفع والاختصار...', m)
+
     try {
-        loadEnvFromPossiblePaths()
         const buffer = await q.download()
         if (!Buffer.isBuffer(buffer) || !buffer.length) {
             return conn.reply(m.chat, '✦ خطأ: تعذر تحميل الملف من الرسالة.', m)
         }
+
         const cleanMime = String(mime).split(';')[0].trim().toLowerCase()
         const ext = MIME_EXT[cleanMime] || cleanMime.split('/')[1] || 'bin'
         const customName = cleanName(text)
         const baseName = customName || Math.random().toString(36).slice(2, 8)
-        const safeName = customName
-            ? `${baseName}.${ext}`
-            : `arthur_${baseName}.${ext}`
+        const safeName = customName ? `${baseName}.${ext}` : `arthur_${baseName}.${ext}`
 
+        // ✦ الرفع للبوت الرئيسي / جيت هب
         const result = await uploadMediaSmart(buffer, {
             filename: safeName,
             mime: cleanMime,
-            folder: ''
+            folder: 'haat'
         })
 
         if (result?.ok && result?.url) {
@@ -106,10 +87,11 @@ const handler = async (m, { conn, text }) => {
             return conn.reply(
                 m.chat,
                 `✦ *تم الرفع بنجاح*\n` +
-                `• *السيرفر:* ${result.server}\n` +
                 `• *الاسم:* ${safeName}\n` +
-                `• *الرابط:* ${shortUrl}\n` +
-                `• *الرابط الأصلي:* ${result.url}`,
+                `• *السيرفر:* ${result.server}\n` +
+                `• *الرابط المختصر:* ${shortUrl}\n` +
+                `• *الرابط الأصلي:* ${result.url}\n` +
+                `• *الموقع:* ${SITE_URL}`,
                 m
             )
         }
