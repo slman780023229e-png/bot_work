@@ -1,5 +1,5 @@
 // plugins/متقدم.js
-// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - رسائل Meta AI المتقدمة ✨
+// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - كل الكلام داخل حاويات ميتا ✨
 
 import { generateWAMessageFromContent, generateMessageIDV2 } from '@whiskeysockets/baileys';
 
@@ -7,7 +7,6 @@ let handler = async (m, { conn }) => {
     try {
         await conn.sendMessage(m.chat, { react: { text: '✨', key: m.key } });
 
-        // 1. إعدادات الـ Meta
         const botMeta = {
             isForwarded: true,
             forwardingScore: 1,
@@ -17,42 +16,32 @@ let handler = async (m, { conn }) => {
             forwardOrigin: 4
         };
 
-        // 2. جلب صورة البروفايل
         let imageUrl = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main.jpg';
         try {
             const botJid = conn.user.id.split(':')[0] + '@s.whatsapp.net';
             imageUrl = await conn.profilePictureUrl(botJid, 'image');
         } catch(e) {}
 
-        // ✦✦✦ حاوية الاسم + الصورة - زي Meta AI ✦✦✦
-        const top = '〘 〙〘 〙〘 〙'
-
-        // دالة حاوية عادية
-        const box = (text) => {
-            const lines = String(text).split('\n')
-            const max = Math.max(...lines.map(l => l.replace(/\*/g, '').length), 22)
-            const w = Math.min(Math.max(max + 4, 26), 38)
-            const topB = '┏' + '━'.repeat(w) + '┓'
-            const botB = '┗' + '━'.repeat(w) + '┛'
-            const mid = lines.map(l => {
-                const clean = l.replace(/\*/g, '')
-                const pad = Math.max(0, w - clean.length - 2)
-                return `┃ ${l}${' '.repeat(pad)}┃`
-            }).join('\n')
-            return `${topB}\n${mid}\n${botB}`
-        }
-
-        // 3. بناء الهيكل
         const richMessage = {
             richResponseMessage: {
                 messageType: 1,
                 submessages: [
-                    // ✦ حاوية الاسم + الصورة - البداية
+                    // ✦ حاوية 1 - كل الكلام الأول داخل جدول ميتا - عشان يدخل داخل الحاوية
                     {
-                        messageType: 2,
-                        messageText: `\n${top}\n┏━━━━━━━━━━━━━━━━━━━━━┓\n┃ ✨ *❄️ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ❄️* ✨\n┃ 👑 *مملكة آرثر ترحب بك*\n┃ ━━━━━━━━━━━━━━━━━━━ ┃\n`,
+                        messageType: 4,
+                        tableMetadata: {
+                            title: "✨ ❄️ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ❄️ ✨",
+                            rows: [
+                                { items: ["👑 مملكة آرثر ترحب بك"], isHeading: false },
+                                { items: ["💎 فخامة .. هيبة .. قوة"], isHeading: false },
+                                { items: ["💎 حيث الفخامة تلتقي بالقوة"], isHeading: false },
+                                { items: ["🦅 بوتك الأول .. بلا منازع"], isHeading: false },
+                                { items: ["📊 جدول الأوامر"], isHeading: false },
+                                { items: ["⚡ كل اللي تحتاجه في مكان واحد"], isHeading: false }
+                            ]
+                        }
                     },
-                    // ✦ الصورة داخل الحاوية
+                    // ✦ حاوية 2 - الصورة - حاوية ميتا
                     {
                         messageType: 3,
                         imageMetadata: {
@@ -66,15 +55,7 @@ let handler = async (m, { conn }) => {
                             tapLinkUrl: "https://wa.me/967780023229"
                         }
                     },
-                    // ✦ تكملة الحاوية بعد الصورة
-                    {
-                        messageType: 2,
-                        messageText: `┃ 💎 *حيث الفخامة تلتقي بالقوة*\n┃ 🦅 *بوتك الأول .. بلا منازع*\n┗━━━━━━━━━━━━━━━━━━━━━┛\n`,
-                    },
-                    {
-                        messageType: 2,
-                        messageText: `\n📊 *〘 1 - جدول الأوامر 〙*\n${box('⚡ كل اللي تحتاجه في مكان واحد\n🎯 اختر .. وجرب .. واستمتع')}\n`,
-                    },
+                    // ✦ حاوية 3 - الجدول الأصلي
                     {
                         messageType: 4,
                         tableMetadata: {
@@ -92,10 +73,7 @@ let handler = async (m, { conn }) => {
                             ]
                         }
                     },
-                    {
-                        messageType: 2,
-                        messageText: `\n💻 *〘 2 - كود ARTHUR 〙*\n${box('🔥 بوت مصنوع بحب\n💎 بدقة .. وهيبة .. وفخامة')}\n`,
-                    },
+                    // ✦ حاوية 4 - الكود - حاوية ميتا
                     {
                         messageType: 5,
                         codeMetadata: {
@@ -113,42 +91,53 @@ let handler = async (m, { conn }) => {
                             ]
                         }
                     },
+                    // ✦ حاوية 5 - باقي الكلام داخل جدول ميتا - عشان ما يطلع برا
                     {
-                        messageType: 2,
-                        messageText: `\n🌟 *〘 3 - ليش آرثر ؟ 〙*\n${box('✅ سرعة خرافية .. ما ينتظر\n✅ أوامر كثيرة .. ما تمل\n✅ تصميم فخم .. يليق بك\n✅ تحديثات دايما .. بدون توقف\n✅ دعم سريع .. من المطور نفسه')}\n\n👑 *جرب بنفسك .. واحكم*\n`,
-                    },
-                    {
-                        messageType: 2,
-                        messageText: `\n⚡ *〘 4 - أوامر سريعة جربها الآن 〙*\n${box('🎮 .قسم العاب - للمتعة والتحدي\n📥 .قسم التحميلات - حمل أي شي\n🛡️ .قسم المجموعات - إدارة قروبك\n🤖 .قسم الذكاء - اسأل أي شي\n🖼️ .ستوري 1 - شوف آخر حالة')}\n\n💬 *اكتب أي أمر .. وخل الباقي علينا*\n`,
-                    },
-                    // ✦ حاوية ثانية للاسم + الصورة - الختام
-                    {
-                        messageType: 2,
-                        messageText: `\n┏━━━━━━━━━━━━━━━━━━━━━┓\n┃ 👑 *المطور: 𝓼𝓵𝓶𝓪𝓷*\n┃ ━━━━━━━━━━━━━━━━━━━ ┃\n`,
-                    },
-                    {
-                        messageType: 3,
-                        imageMetadata: {
-                            imageUrl: {
-                                imagePreviewUrl: imageUrl,
-                                imageHighResUrl: imageUrl,
-                                sourceUrl: "https://wa.me/967780023229"
-                            },
-                            imageText: "⚡ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - حيث تصنع الأساطير",
-                            alignment: 2,
-                            tapLinkUrl: "https://wa.me/967780023229"
+                        messageType: 4,
+                        tableMetadata: {
+                            title: "🌟 ليش آرثر ؟",
+                            rows: [
+                                { items: ["✅ سرعة خرافية .. ما ينتظر"], isHeading: false },
+                                { items: ["✅ أوامر كثيرة .. ما تمل"], isHeading: false },
+                                { items: ["✅ تصميم فخم .. يليق بك"], isHeading: false },
+                                { items: ["✅ تحديثات دايما .. بدون توقف"], isHeading: false },
+                                { items: ["✅ دعم سريع .. من المطور نفسه"], isHeading: false }
+                            ]
                         }
                     },
+                    // ✦ حاوية 6 - أوامر سريعة داخل جدول ميتا
                     {
-                        messageType: 2,
-                        messageText: `┃ ⚡ *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n┃ 💎 *شكراً لأنك اخترت الأفضل*\n┗━━━━━━━━━━━━━━━━━━━━━┛\n${top}\n`,
+                        messageType: 4,
+                        tableMetadata: {
+                            title: "⚡ أوامر سريعة جربها الآن",
+                            rows: [
+                                { items: ["🎮 .قسم العاب - للمتعة والتحدي"], isHeading: false },
+                                { items: ["📥 .قسم التحميلات - حمل أي شي"], isHeading: false },
+                                { items: ["🛡️ .قسم المجموعات - إدارة قروبك"], isHeading: false },
+                                { items: ["🤖 .قسم الذكاء - اسأل أي شي"], isHeading: false },
+                                { items: ["🖼️ .ستوري 1 - شوف آخر حالة"], isHeading: false }
+                            ]
+                        }
+                    },
+                    // ✦ حاوية 7 - الختام داخل جدول ميتا
+                    {
+                        messageType: 4,
+                        tableMetadata: {
+                            title: "👑 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓",
+                            rows: [
+                                { items: ["💬 اكتب أي أمر .. وخل الباقي علينا"], isHeading: false },
+                                { items: ["👑 جرب بنفسك .. واحكم"], isHeading: false },
+                                { items: ["👑 المطور: 𝓼𝓵𝓶𝓪𝓷"], isHeading: false },
+                                { items: ["⚡ حيث تصنع الأساطير"], isHeading: false },
+                                { items: ["💎 شكراً لأنك اخترت الأفضل"], isHeading: false }
+                            ]
+                        }
                     }
                 ],
                 contextInfo: botMeta
             }
         };
 
-        // 4. إنشاء الرسالة
         const msg = await generateWAMessageFromContent(m.chat, { 
             botForwardedMessage: { message: richMessage } 
         }, {
@@ -157,17 +146,14 @@ let handler = async (m, { conn }) => {
             messageId: generateMessageIDV2(conn.user.id)
         });
 
-        // 5. إرسال الرسالة
         await conn.relayMessage(m.chat, msg.message, { messageId: msg.key.id });
         await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } });
 
     } catch (err) {
         console.error("[ARTHUR BOT-Meta]", err);
         await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } });
-        
-        // رسالة بديلة - حاوية الاسم + الصورة
         await conn.sendMessage(m.chat, {
-            text: "┏━━━━━━━━━━━━━━━━━━━━━┓\n┃ ❄️ *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓* ❄️\n┃ 👑 *مملكة آرثر*\n┃ ━━━━━━━━━━━━━━━━━━━ ┃\n┃ 💎 حيث الفخامة تلتقي بالقوة\n┃ 📊 .اوامر | .مانهوا | .كلود\n┃ 👑 المطور: 𝓼𝓵𝓶𝓪𝓷\n┗━━━━━━━━━━━━━━━━━━━━━┛"
+            text: "> ❄️ *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n> 👑 مملكة آرثر\n> 💎 حيث الفخامة تلتقي بالقوة\n> 👑 المطور: 𝓼𝓵𝓶𝓪𝓷"
         }, { quoted: m });
     }
 }
