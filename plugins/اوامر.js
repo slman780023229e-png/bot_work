@@ -36,6 +36,12 @@ const SECTION_IMAGES = {
     community: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main1.jpg', cropBottom: 0.05 }
 }
 
+// ✦✦✦ اطارات قصيرة - بدون تخريب ✦✦✦
+// اول قائمة = برق ⚡
+// باقي القوائم = ايقونة القسم نفسه
+const frameTop = (icon = '⚡') => `*◇❐ ══╾${icon}╼══ ❐◇*`
+const frameBottom = (icon = '⚡') => `*◇❐ ══╾${icon}╼══ ❐◇*`
+
 // محاولة تحميل قاموس التعبيرات الرمزية بأمان دون إسقاط القائمة إذا كان فيه خطأ
 let COMMAND_EMOJIS = {}
 let getDictEmoji = null
@@ -649,15 +655,17 @@ const showCategory = async (conn, m, categoryName, usedPrefix = '.') => {
             await conn.sendMessage(m.chat, { react: { text: '🚫', key: m.key } })
         } catch {}
 
+        // ✦ القسم مو موجود - اطاره برق ⚡ زي القائمة الاولى
         const notFoundBody =
-`*◇❐ ═━━╾⚡ ╼━━═ ❐◇*
+`${frameTop('⚡')}
 *┃* ⚡ ╎ أهلا ${displayName}
 *┃* 🚫 ╎ القسم "${categoryName}" غير موجود
 *┃* ⚡ ╎ اكتب ${usedPrefix}اوامر لعرض الأقسام
-*◇❐ ═━━╾⚡╼━━═ ❐◇*`
+${frameBottom('⚡')}`
         return await sendSectionCard(conn, m, notFoundBody, usedPrefix, null)
     }
 
+    // ✦ التفاعل مناسب للقائمة - ايقونة القسم نفسه
     try {
         await conn.sendMessage(m.chat, {
             react: { text: getSectionReaction(category), key: m.key }
@@ -668,12 +676,14 @@ const showCategory = async (conn, m, categoryName, usedPrefix = '.') => {
         .map(item => `*┃* ${resolveCommandEmoji(item.command)} ╎ ${item.command}`)
         .join('\n')
 
+    // ✦ الاطار = ايقونة القسم، مو برق دايما
+    const icon = category.icon || '📂'
     const body =
-`*◇❐ ═━━╾⚡ ╼━━═ ❐◇*
-*┃* ⚡ ╎ أهلا ${displayName}
-*┃* ${category.icon} ╎ قسم: *${category.name}*
+`${frameTop(icon)}
+*┃* ${icon} ╎ أهلا ${displayName}
+*┃* ${icon} ╎ قسم: *${category.name}*
 ${cmdLines}
-*◇❐ ═━━╾⚡╼━━═ ❐◇*`
+${frameBottom(icon)}`
 
     return await sendSectionCard(conn, m, body, usedPrefix, category.image)
 }
@@ -709,13 +719,14 @@ const handler = async (m, { conn, usedPrefix }) => {
         const headerBuf = await loadSectionBuffer({ url: defaultImageUrl, cropBottom: 0.05 })
         const media = headerBuf ? await loadHeaderMediaFromBuffer(conn, headerBuf) : null
 
+        // ✦ اول قائمة - اطارها برق ⚡
         const bodyText =
-`*◇❐ ═━━╾⚡ ╼━━═ ❐◇*
+`${frameTop('⚡')}
 *┃* 👑 ╎ أهلاً بك يا ${user}
 *┃* 📂 ╎ الأقسام: *${menu.categories.length}*
 *┃* ⚔️ ╎ الأوامر: *${menu.totalCommands}*
 *┃* ⚡ ╎ اختر القسم لعرض أوامره
-*◇❐ ═━━╾⚡╼━━═ ❐◇*`
+${frameBottom('⚡')}`
 
         const rows = menu.categories.map(category => ({
             header: category.icon,
