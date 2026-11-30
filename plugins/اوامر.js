@@ -20,13 +20,20 @@ const channelUrl = 'https://whatsapp.com/channel/0029XXXXXXXX'
 
 // تحكم سريع بالصور
 const ENABLE_MENU_IMAGES = true
-const defaultImageUrl = 'https://files.catbox.moe/c4xoo3.jpg'
+const defaultImageUrl = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main.jpg'
 
 const SECTION_IMAGES = {
-    groups: { url: 'https://files.catbox.moe/yu3pvo.jpg', cropBottom: 0.05 },
-    download: { url: 'https://files.catbox.moe/is2shx.jpg', cropBottom: 0.05 },
-    games: { url: 'https://files.catbox.moe/81wrja.jpg', cropBottom: 0.05 },
-    system: { url: 'https://files.catbox.moe/od62an.jpg', cropBottom: 0.05 }
+    groups: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main1.jpg', cropBottom: 0.05 },
+    download: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main2.jpg', cropBottom: 0.05 },
+    games: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main3.jpg', cropBottom: 0.05 },
+    system: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main4.jpg', cropBottom: 0.05 },
+    entertainment: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main5.jpg', cropBottom: 0.05 },
+    unions: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_o5t55b.jpg', cropBottom: 0.05 },
+    tools: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_yy442f.jpg', cropBottom: 0.05 },
+    ai: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_eqxf92.jpg', cropBottom: 0.05 },
+    music: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main2.jpg', cropBottom: 0.05 },
+    islamic: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main4.jpg', cropBottom: 0.05 },
+    community: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main1.jpg', cropBottom: 0.05 }
 }
 
 // محاولة تحميل قاموس التعبيرات الرمزية بأمان دون إسقاط القائمة إذا كان فيه خطأ
@@ -230,13 +237,13 @@ const CATEGORY_META = [
     { keys: ['مجموع', 'ادار', 'حماي'], icon: '🛡️', desc: 'إدارة المجموعات وحمايتها', img: SECTION_IMAGES.groups },
     { keys: ['تحميل'], icon: '📥', desc: 'تحميل الصور والفيديوهات والملفات', img: SECTION_IMAGES.download },
     { keys: ['العاب'], icon: '🎮', desc: 'ألعاب وتحديات ومسابقات', img: SECTION_IMAGES.games },
-    { keys: ['ترفيه'], icon: '🎭', desc: 'أوامر المرح والتفاعل', img: SECTION_IMAGES.games },
-    { keys: ['نقاب'], icon: '👑', desc: 'إدارة الألقاب والنقابات', img: SECTION_IMAGES.groups },
-    { keys: ['ادوات'], icon: '🛠️', desc: 'أدوات ومميزات البوت', img: SECTION_IMAGES.download },
-    { keys: ['ذكاء'], icon: '🤖', desc: 'أدوات الذكاء الاصطناعي', img: SECTION_IMAGES.system },
-    { keys: ['موسيقى'], icon: '🎵', desc: 'الأغاني والصوتيات', img: SECTION_IMAGES.download },
-    { keys: ['اسلام'], icon: '🕌', desc: 'أوامر وخدمات إسلامية', img: SECTION_IMAGES.games },
-    { keys: ['مجتمع'], icon: '🌐', desc: 'روابط ومجتمع البوت', img: SECTION_IMAGES.groups },
+    { keys: ['ترفيه'], icon: '🎭', desc: 'أوامر المرح والتفاعل', img: SECTION_IMAGES.entertainment },
+    { keys: ['نقاب'], icon: '👑', desc: 'إدارة الألقاب والنقابات', img: SECTION_IMAGES.unions },
+    { keys: ['ادوات'], icon: '🛠️', desc: 'أدوات ومميزات البوت', img: SECTION_IMAGES.tools },
+    { keys: ['ذكاء'], icon: '🤖', desc: 'أدوات الذكاء الاصطناعي', img: SECTION_IMAGES.ai },
+    { keys: ['موسيقى'], icon: '🎵', desc: 'الأغاني والصوتيات', img: SECTION_IMAGES.music },
+    { keys: ['اسلام'], icon: '🕌', desc: 'أوامر وخدمات إسلامية', img: SECTION_IMAGES.islamic },
+    { keys: ['مجتمع'], icon: '🌐', desc: 'روابط ومجتمع البوت', img: SECTION_IMAGES.community },
     { keys: ['مطور'], icon: '👑', desc: 'أوامر المطور والإدارة', img: SECTION_IMAGES.system },
     { keys: ['نظام'], icon: '⭐', desc: 'معلومات وخدمات النظام', img: SECTION_IMAGES.system }
 ]
