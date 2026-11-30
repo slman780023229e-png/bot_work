@@ -1,26 +1,20 @@
-// لعبة اكس او - XO - نسخة مصلحة + مزخرفة
+// لعبة اكس او - XO - نسخة قصيرة ونظيفة
 let games = {}
-let points = {} // نقاط اللاعبين
+let points = {}
 
-// ===== الزخرفة =====
 let DECOR = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 
-// كلام حلو للفائز
 let winnerWords = [
-  `🔥 أسطووورة! لعبك نار ما حد يقدر عليك`,
+  `🔥 أسطورة! لعبك نار`,
   `👑 ملك اللعبة! ذكائك مو طبيعي`,
-  `💎 فنان! كل حركة منك كانت مدروسة`,
-  `⚡ وحش! سحقت خصمك سحق`,
-  `🌟 بطل بمعنى الكلمة! تستاهل الفوز`,
-  `🏆 عقلية بطل! لعبك يدرس`,
-  `💪 كفووو! ما في أحد قدك`
+  `💎 فنان! كل حركة مدروسة`,
+  `⚡ وحش! سحقت خصمك`,
+  `🌟 بطل! تستاهل الفوز`
 ]
-// كلام للخاسر
 let loserWords = [
-  `💔 لقد خسرت... حاول مرة ثانية يا بطل`,
-  `😢 لقد خسرت هذه المرة، المرة الجاية لك`,
-  `🥲 لقد خسرت، بس لا تزعل، الأبطال يخسرون ويرجعون أقوى`,
-  `💔 لقد خسرت، خصمك كان أذكى هالمرة`
+  `💔 لقد خسرت... حاول مرة ثانية`,
+  `😢 لقد خسرت هالمرة، الجاية لك`,
+  `🥲 لقد خسرت، بس الأبطال يرجعون أقوى`
 ]
 
 let addPoints = (id, n) => {
@@ -29,9 +23,10 @@ let addPoints = (id, n) => {
   return points[num]
 }
 
-let render = (board) => {
-  let e = { X: '❌', O: '⭕', '': '⬜' }
-  return `${e[board[0]]} │ ${e[board[1]]} │ ${e[board[2]]}\n───┼───┼───\n${e[board[3]]} │ ${e[board[4]]} │ ${e[board[5]]}\n───┼───┼───\n${e[board[6]]} │ ${e[board[7]]} │ ${e[board[8]]}\n\n╭─ أرقام الخانات ─╮\n①  ②  ③\n④  ⑤  ⑥\n⑦  ⑧  ⑨\n╰────────────────╯`
+// اللوحة الجديدة: الرقم داخل الخانة الفاضية، ما في قايمة طويلة
+let render = (b) => {
+  let c = b.map((v, i) => v === 'X' ? '❌' : v === 'O' ? '⭕' : `${i+1}️⃣`)
+  return `${c[0]} ${c[1]} ${c[2]}\n${c[3]} ${c[4]} ${c[5]}\n${c[6]} ${c[7]} ${c[8]}`
 }
 
 let checkWin = (b) => {
@@ -43,7 +38,6 @@ let checkWin = (b) => {
   return null
 }
 
-// هذي تحل مشكلة LID - تقارن الرقم بس بدون @lid و @s.whatsapp.net
 let same = (a, b) => {
   if (!a || !b) return false
   if (a === b) return true
@@ -70,16 +64,13 @@ let handler = async (m, { conn, usedPrefix }) => {
   }
 
   await conn.sendMessage(chat, {
-    text: `${DECOR}\n*🎮  تحدي اكس او جديد  🎮*\n${DECOR}\n\n⚔️  @${sender.split('@')[0]}  ❌\n      🆚\n⭕  @${mentioned.split('@')[0]}\n\n⏳ يا @${mentioned.split('@')[0]} اكتب *قبول* عشان نبدأ\nاو *رفض* عشان ترفض\n\n💎 الفائز: +50 نقطة\n${DECOR}`,
+    text: `${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\nيا @${mentioned.split('@')[0]} اكتب *قبول*`,
     mentions: [sender, mentioned]
   })
 }
 handler.command = /^(اكس|xo)$/i
 handler.help = ['اكس']
 
-// ===== هذا هو التصحيح المهم =====
-// لا تسوي export function before
-// لازم تلزقها في نفس الـ handler
 handler.before = async (m, { conn }) => {
   if (!m.text || m.isBaileys) return
   let chat = m.chat
@@ -94,13 +85,13 @@ handler.before = async (m, { conn }) => {
     if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
       return conn.sendMessage(chat, {
-        text: `${DECOR}\n*⚔️  بدأت المعركة  ⚔️*\n${DECOR}\n\n❌ @${game.playerX.split('@')[0]}\n🆚\n⭕ @${game.playerO.split('@')[0]}\n\n${render(game.board)}\n\n👉 الدور لـ @${game.playerX.split('@')[0]} ❌\n📩 ارسل رقم من 1 لـ 9\n${DECOR}`,
+        text: `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌`,
         mentions: [game.playerX, game.playerO]
       })
     }
     if (text === 'رفض' && same(sender, game.playerO)) {
       delete games[chat]
-      return m.reply(`${DECOR}\n❌ رفض اللعبة\n${DECOR}`)
+      return m.reply('❌ رفض اللعبة')
     }
     return
   }
@@ -112,17 +103,16 @@ handler.before = async (m, { conn }) => {
     if (!/^[1-9]$/.test(text)) return
 
     let idx = Number(text) - 1
-    if (game.board[idx]) return m.reply('❌ هذي الخانة مليانة')
+    if (game.board[idx]) return m.reply('❌ الخانة مليانة')
 
     let isX = same(sender, game.playerX)
-    let symbol = isX ? 'X' : 'O'
-    game.board[idx] = symbol
+    game.board[idx] = isX ? 'X' : 'O'
 
     let result = checkWin(game.board)
     if (result) {
       let msg = ''
       if (result === 'تعادل') {
-        msg = `${DECOR}\n*🤝  تعادل! ما حد فاز  🤝*\n${DECOR}\n\n${render(game.board)}\n\n💎 كل واحد +10 نقاط\n${DECOR}`
+        msg = `${DECOR}\n🤝 تعادل!\n\n${render(game.board)}`
         addPoints(game.playerX, 10)
         addPoints(game.playerO, 10)
       } else {
@@ -132,7 +122,7 @@ handler.before = async (m, { conn }) => {
         let lPoints = addPoints(loser, 5)
         let wWord = winnerWords[Math.floor(Math.random() * winnerWords.length)]
         let lWord = loserWords[Math.floor(Math.random() * loserWords.length)]
-        msg = `${DECOR}\n*🏆  انتهت المباراة بفوز أسطوري  🏆*\n${DECOR}\n\n${render(game.board)}\n\n╭─ 🏆 *الفائز* ─╮\n│\n│  👑 @${winner.split('@')[0]}\n│  ✨ ${wWord}\n│  💎 +50 نقطة\n│  💰 رصيدك: ${wPoints} نقطة\n│\n╰─────────────────╯\n\n╭─ 💔 *الخاسر* ─╮\n│\n│  😢 @${loser.split('@')[0]}\n│  💔 ${lWord}\n│  💰 +5 نقاط مواساة\n│  💰 رصيدك: ${lPoints} نقطة\n│\n╰─────────────────╯\n\n${DECOR}`
+        msg = `${DECOR}\n🏆 الفائز: @${winner.split('@')[0]}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: @${loser.split('@')[0]}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
       }
       delete games[chat]
       return conn.sendMessage(chat, { text: msg, mentions: [game.playerX, game.playerO] })
@@ -141,7 +131,7 @@ handler.before = async (m, { conn }) => {
     game.turn = isX ? game.playerO : game.playerX
     let turnSymbol = isX ? '⭕' : '❌'
     return conn.sendMessage(chat, {
-      text: `${DECOR}\n✅ تم اللعب بنجاح\n\n${render(game.board)}\n\n👉 الدور لـ @${game.turn.split('@')[0]} ${turnSymbol}\n${DECOR}`,
+      text: `${render(game.board)}\n\nدور @${game.turn.split('@')[0]} ${turnSymbol}`,
       mentions: [game.playerX, game.playerO]
     })
   }
