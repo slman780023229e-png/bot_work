@@ -1,4 +1,4 @@
-// لعبة اكس او - XO
+// لعبة اكس او - XO - نسخة مصلحة
 let games = {}
 
 let render = (board) => {
@@ -15,18 +15,24 @@ let checkWin = (b) => {
   return null
 }
 
+// هذي تحل مشكلة LID - تقارن الرقم بس بدون @lid و @s.whatsapp.net
+let same = (a, b) => {
+  if (!a || !b) return false
+  if (a === b) return true
+  let na = String(a).split('@')[0].split(':')[0].replace(/\D/g, '')
+  let nb = String(b).split('@')[0].split(':')[0].replace(/\D/g, '')
+  return na && nb && na === nb
+}
+
 let handler = async (m, { conn, usedPrefix }) => {
   let sender = m.sender
   let mentioned = m.mentionedJid?.[0]
   let chat = m.chat
 
-  // اذا في لعبة شغالة بنفس الشات لا تبدأ جديدة
-  if (games[chat] && games[chat].status === 'playing') return m.reply('⚠️ في لعبة شغالة حالياً، خلصوها اول')
-
+  if (games[chat] && games[chat].status === 'playing') return m.reply('⚠️ في لعبة شغالة حالياً')
   if (!mentioned) return m.reply(`❌ منشن الشخص\nمثال: ${usedPrefix}اكس @الشخص`)
-  if (mentioned === sender) return m.reply('❌ ما تقدر تلعب مع نفسك 😂')
+  if (same(mentioned, sender)) return m.reply('❌ ما تقدر تلعب مع نفسك 😂')
 
-  // الغاء اللعبة القديمة لو في انتظار
   games[chat] = {
     playerX: sender,
     playerO: mentioned,
@@ -35,20 +41,18 @@ let handler = async (m, { conn, usedPrefix }) => {
     status: 'waiting'
   }
 
-  let name1 = '@' + sender.split('@')[0]
-  let name2 = '@' + mentioned.split('@')[0]
-
   await conn.sendMessage(chat, {
-    text: `🎮 *لعبة اكس او*\n\n${name1} ❌ VS ${name2} ⭕\n\nيا ${name2} اكتب *قبول* عشان نبدأ`,
+    text: `🎮 *لعبة اكس او*\n\n@${sender.split('@')[0]} ❌ VS @${mentioned.split('@')[0]} ⭕\n\nيا @${mentioned.split('@')[0]} اكتب *قبول* عشان نبدأ`,
     mentions: [sender, mentioned]
   })
 }
 handler.command = /^(اكس|xo)$/i
 handler.help = ['اكس']
-export default handler
 
-// ===== المستمع - لازم يكون في نفس الملف او ملف منفصل =====
-export async function before(m, { conn }) {
+// ===== هذا هو التصحيح المهم =====
+// لا تسوي export function before
+// لازم تلزقها في نفس الـ handler
+handler.before = async (m, { conn }) => {
   if (!m.text || m.isBaileys) return
   let chat = m.chat
   let game = games[chat]
@@ -59,15 +63,14 @@ export async function before(m, { conn }) {
 
   // --- القبول ---
   if (game.status === 'waiting') {
-    if (text === 'قبول' && sender === game.playerO) {
+    if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
-      let nameX = '@' + game.playerX.split('@')[0]
       return conn.sendMessage(chat, {
-        text: `✅ بدأت اللعبة!\n\n${render(game.board)}\n\nدور ${nameX} ❌\nارسل رقم من 1 لـ 9`,
+        text: `✅ بدأت اللعبة!\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌\nارسل رقم من 1 لـ 9`,
         mentions: [game.playerX, game.playerO]
       })
     }
-    if (text === 'رفض' && sender === game.playerO) {
+    if (text === 'رفض' && same(sender, game.playerO)) {
       delete games[chat]
       return m.reply('❌ رفض اللعبة')
     }
@@ -76,14 +79,15 @@ export async function before(m, { conn }) {
 
   // --- اللعب ---
   if (game.status === 'playing') {
-    if (sender !== game.playerX && sender !== game.playerO) return
-    if (sender !== game.turn) return // مو دورك
+    if (!same(sender, game.playerX) && !same(sender, game.playerO)) return
+    if (!same(sender, game.turn)) return
     if (!/^[1-9]$/.test(text)) return
 
     let idx = Number(text) - 1
-    if (game.board[idx]) return m.reply('❌ هذي الخانة مليانة، اختار غيرها')
+    if (game.board[idx]) return m.reply('❌ هذي الخانة مليانة')
 
-    let symbol = sender === game.playerX ? 'X' : 'O'
+    let isX = same(sender, game.playerX)
+    let symbol = isX ? 'X' : 'O'
     game.board[idx] = symbol
 
     let result = checkWin(game.board)
@@ -92,19 +96,19 @@ export async function before(m, { conn }) {
       if (result === 'تعادل') msg = `🤝 *تعادل!*\n\n${render(game.board)}`
       else {
         let winner = result === 'X' ? game.playerX : game.playerO
-        let winnerName = '@' + winner.split('@')[0]
-        msg = `🏆 *الفائز هو ${winnerName}*\n\n${render(game.board)}`
+        msg = `🏆 *الفائز هو @${winner.split('@')[0]}*\n\n${render(game.board)}`
       }
       delete games[chat]
       return conn.sendMessage(chat, { text: msg, mentions: [game.playerX, game.playerO] })
     }
 
-    game.turn = sender === game.playerX ? game.playerO : game.playerX
-    let turnName = '@' + game.turn.split('@')[0]
-    let turnSymbol = game.turn === game.playerX ? '❌' : '⭕'
+    game.turn = isX ? game.playerO : game.playerX
+    let turnSymbol = isX ? '⭕' : '❌'
     return conn.sendMessage(chat, {
-      text: `${render(game.board)}\n\nدور ${turnName} ${turnSymbol}`,
+      text: `${render(game.board)}\n\nدور @${game.turn.split('@')[0]} ${turnSymbol}`,
       mentions: [game.playerX, game.playerO]
     })
   }
 }
+
+export default handler
