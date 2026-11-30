@@ -44,6 +44,27 @@ export async function handler(chatUpdate) {
         console.error('[ARTHUR BOT-pushMessage] Failed:', e)
     }
 
+    // ✦✦✦ مستمع عام للكل - هنا التعديل المهم ✦✦✦
+    // أي بلجن يسوي export لـ onUpsert أو listener بيشتغل هنا تلقائي
+    // بدون ما تعدل هذا الملف مرة ثانية في المستقبل
+    try {
+        for (let name in global.plugins) {
+            let plugin = global.plugins[name]
+            if (!plugin || plugin.disabled) continue
+            const fn = plugin.onUpsert || plugin.listener
+            if (typeof fn === 'function') {
+                try {
+                    await fn.call(this, { conn: this, chatUpdate, messages: chatUpdate.messages, type: chatUpdate.type })
+                } catch (e) {
+                    console.error(`[مستمع ${name}]`, e)
+                }
+            }
+        }
+    } catch (e) {
+        console.error('[مستمع عام خطأ]', e)
+    }
+    // ✦✦✦ نهاية المستمع العام ✦✦✦
+
     let m = chatUpdate.messages[chatUpdate.messages.length - 1]
     if (!m) return
 
@@ -278,7 +299,8 @@ export async function handler(chatUpdate) {
 
             if (typeof plugin.all === 'function') {
                 try {
-                    await plugin.all.call(this, m, { chatUpdate, __dirname: ___dirname, __filename })
+                    // ✦ زبطنا - الحين نمرر conn صح
+                    await plugin.all.call(this, m, { chatUpdate, conn: this, __dirname: ___dirname, __filename })
                 } catch (e) {
                     console.error(e)
                 }
