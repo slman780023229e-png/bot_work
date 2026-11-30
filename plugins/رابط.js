@@ -4,28 +4,25 @@ import FormData from 'form-data'
 let handler = async (m, { conn }) => {
   let q = m.quoted ? m.quoted : m
   let mime = (q.msg || q).mimetype || ''
-  if (!/image|video|audio|sticker/.test(mime)) return m.reply('❌ رد على صورة / فيديو')
-
-  await m.reply('⏳ جاري الرفع...')
+  if (!mime) return m.reply('❌ رد على صورة')
   let media = await q.download()
-  
-  // 1 - محاولة catbox
-  try {
-    let form = new FormData()
-    form.append('reqtype', 'fileupload')
-    form.append('fileToUpload', media, 'file.'+mime.split('/')[1])
-    let { data } = await axios.post('https://catbox.moe/user/api.php', form, { headers: form.getHeaders() })
-    if (data.startsWith('https://')) return conn.sendMessage(m.chat, { text: `✅ catbox:\n${data}` }, { quoted: m })
-  } catch {}
+  await m.reply('⏳ جاري الرفع...')
 
-  // 2 - محاولة 0x0.st - مضمون جدا
   try {
     let form = new FormData()
-    form.append('file', media, 'file.'+mime.split('/')[1])
-    let { data } = await axios.post('https://0x0.st', form, { headers: form.getHeaders() })
-    return conn.sendMessage(m.chat, { text: `✅ 0x0.st:\n${data}` }, { quoted: m })
+    form.append('file', media, 'file.jpg')
+    let { data } = await axios.post('https://tmpfiles.org/api/v1/upload', form, { headers: form.getHeaders() })
+    let url = data.data.url.replace('tmpfiles.org/dl/', 'tmpfiles.org/dl/')
+    return m.reply(`✅ تم:\n${url}`)
   } catch (e) {
-    m.reply('❌ فشل الكل: ' + e.message)
+    try {
+      let form2 = new FormData()
+      form2.append('files[]', media, 'file.jpg')
+      let { data } = await axios.post('https://uguu.se/upload.php', form2, { headers: form2.getHeaders() })
+      return m.reply(`✅ تم:\n${data.files[0].url}`)
+    } catch (e2) {
+      m.reply('❌ فشل: ' + e2.message)
+    }
   }
 }
 handler.command = /^(رابط|tourl)$/i
