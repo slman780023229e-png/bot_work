@@ -36,11 +36,29 @@ const SECTION_IMAGES = {
     community: { url: 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/main1.jpg', cropBottom: 0.05 }
 }
 
-// ✦✦✦ اطارات قصيرة - بدون تخريب ✦✦✦
-// اول قائمة = برق ⚡
-// باقي القوائم = ايقونة القسم نفسه
+// ✦✦✦ اطارات قصيرة ✦✦✦
 const frameTop = (icon = '⚡') => `*◇❐ ══╾${icon}╼══ ❐◇*`
 const frameBottom = (icon = '⚡') => `*◇❐ ══╾${icon}╼══ ❐◇*`
+
+// ✦✦✦ وقت التشغيل + السرعة + المطور ✦✦✦
+const formatUptime = () => {
+    let ms = 0
+    try {
+        // من handler.js
+        if (global?.uptime) ms = Date.now() - global.uptime
+        else if (typeof process?.uptime === 'function') ms = process.uptime() * 1000
+    } catch { ms = 0 }
+    if (!ms || ms < 1000) return 'الآن'
+    const s = Math.floor(ms / 1000)
+    const d = Math.floor(s / 86400)
+    const h = Math.floor((s % 86400) / 3600)
+    const m = Math.floor((s % 3600) / 60)
+    const sec = s % 60
+    if (d > 0) return `${d} يوم ${h} ساعة ${m} دقيقة`
+    if (h > 0) return `${h} ساعة ${m} دقيقة`
+    if (m > 0) return `${m} دقيقة ${sec} ثانية`
+    return `${sec} ثانية`
+}
 
 // محاولة تحميل قاموس التعبيرات الرمزية بأمان دون إسقاط القائمة إذا كان فيه خطأ
 let COMMAND_EMOJIS = {}
@@ -655,7 +673,6 @@ const showCategory = async (conn, m, categoryName, usedPrefix = '.') => {
             await conn.sendMessage(m.chat, { react: { text: '🚫', key: m.key } })
         } catch {}
 
-        // ✦ القسم مو موجود - اطاره برق ⚡ زي القائمة الاولى
         const notFoundBody =
 `${frameTop('⚡')}
 *┃* ⚡ ╎ أهلا ${displayName}
@@ -665,7 +682,6 @@ ${frameBottom('⚡')}`
         return await sendSectionCard(conn, m, notFoundBody, usedPrefix, null)
     }
 
-    // ✦ التفاعل مناسب للقائمة - ايقونة القسم نفسه
     try {
         await conn.sendMessage(m.chat, {
             react: { text: getSectionReaction(category), key: m.key }
@@ -676,7 +692,6 @@ ${frameBottom('⚡')}`
         .map(item => `*┃* ${resolveCommandEmoji(item.command)} ╎ ${item.command}`)
         .join('\n')
 
-    // ✦ الاطار = ايقونة القسم، مو برق دايما
     const icon = category.icon || '📂'
     const body =
 `${frameTop(icon)}
@@ -703,6 +718,9 @@ const handler = async (m, { conn, usedPrefix }) => {
             return await showCategory(conn, m, sectionMatch[1].trim(), prefix)
         }
 
+        // ✦ قياس السرعة - من بداية الأمر لين ما نرسل
+        const startTime = Date.now()
+
         try {
             await conn.sendMessage(m.chat, { react: { text: '⚡', key: m.key } })
         } catch {}
@@ -719,12 +737,17 @@ const handler = async (m, { conn, usedPrefix }) => {
         const headerBuf = await loadSectionBuffer({ url: defaultImageUrl, cropBottom: 0.05 })
         const media = headerBuf ? await loadHeaderMediaFromBuffer(conn, headerBuf) : null
 
-        // ✦ اول قائمة - اطارها برق ⚡
+        // ✦ القائمة الأولى - برق + وقت التشغيل + السرعة + المطور
+        const uptimeText = formatUptime()
+        const speedText = `${Date.now() - startTime}ms`
         const bodyText =
 `${frameTop('⚡')}
 *┃* 👑 ╎ أهلاً بك يا ${user}
 *┃* 📂 ╎ الأقسام: *${menu.categories.length}*
 *┃* ⚔️ ╎ الأوامر: *${menu.totalCommands}*
+*┃* ⏰ ╎ مدة التشغيل: *${uptimeText}*
+*┃* 🚀 ╎ السرعة: *${speedText}*
+*┃* 👑 ╎ المطور: *𝓼𝓵𝓶𝓪𝓷*
 *┃* ⚡ ╎ اختر القسم لعرض أوامره
 ${frameBottom('⚡')}`
 
@@ -745,7 +768,7 @@ ${frameBottom('⚡')}`
 
         const interactiveMessage = {
             body: { text: bodyText },
-            footer: { text: '✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 | الأفضل دائماً ✦' },
+            footer: { text: '© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓' },
             header: media?.imageMessage ? {
                 title: '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓',
                 hasMediaAttachment: true,
@@ -805,7 +828,7 @@ ${frameBottom('⚡')}`
 
 ${textSections}
 
-*✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 | الأفضل دائماً ✦*`
+*© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*`
             return await conn.sendMessage(m.chat, { text: fallbackText }, { quoted: m })
         }
     } catch (error) {
