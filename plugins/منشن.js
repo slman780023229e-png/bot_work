@@ -4,7 +4,7 @@
 import axios from 'axios'
 
 // 🖼️ صورة أمر المنشن
-const imageUrl = 'https://files.catbox.moe/8riky3.jpg'
+const imageUrl = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/_.jpg'
 
 // 🌍 أكواد الدول
 const countries = [
