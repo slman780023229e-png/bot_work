@@ -5,17 +5,13 @@ const STATUS_DIR = './statuses'
 const STATUS_FILE = './statuses/statuses.json'
 try { if (!fs.existsSync(STATUS_DIR)) fs.mkdirSync(STATUS_DIR, { recursive: true }) } catch {}
 
-// ✦ تنظيف الرقم صح - يفصل LID عن الرقم
-const cleanNum = (jid = '') => {
-  let s = String(jid || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '')
-  // إذا الرقم أطول من 15 رقم، معناه ملزوق مع LID، خذ أول 12-15
-  if (s.length > 15) s = s.slice(0, 15)
-  return s
-}
+// ✦ تنظيف صح - PN لحاله، LID لحاله
+const cleanPn = (v = '') => String(v || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '')
+const cleanNum = cleanPn
 const toJid = (s = '') => {
   s = String(s || '')
   if (s.includes('@')) return s
-  return cleanNum(s) + '@s.whatsapp.net'
+  return cleanPn(s) + '@s.whatsapp.net'
 }
 const getQuotedSender = (m) => {
   return m.quoted?.sender || m.quoted?.participant || m.quoted?.key?.participant || m.msg?.contextInfo?.participant || m.message?.extendedTextMessage?.contextInfo?.participant || null
@@ -57,27 +53,40 @@ function unwrap(content) {
   return c
 }
 
-// ✦ تحميل مزبوط - يجرب الرسالة الأصلية أولا لأنها فيها مفاتيح التشفير
+// ✦ أهم تعديل - نصلح الـ key قبل التحميل
 async function downloadStatus(conn, msg, content, m) {
-  // 1 - الرسالة الأصلية كاملة (أنجح طريقة للستوري)
+  // ننسخ الرسالة ونحط participant = PN الصح، مو LID
+  const pn = msg.key?.participantPn || msg.key?.participantAlt || ''
+  const fixedMsg = {
+    ...msg,
+    key: {
+      ...msg.key,
+      remoteJid: 'status@broadcast',
+      // ✦ هنا كان الغلط - لازم participant يكون PN عشان يفك تشفير الميديا
+      participant: pn ? cleanPn(pn) + '@s.whatsapp.net' : msg.key.participant,
+      participantPn: pn,
+    }
+  }
+
+  // 1 - بالرسالة المصلحة
+  try {
+    const buf = await conn.downloadMediaMessage(fixedMsg)
+    if (buf && buf.length > 100) return buf
+    console.log('[تحميل] المصلحة فاضية:', buf?.length)
+  } catch (e) { console.log('[تحميل المصلحة فشل]', e.message) }
+
+  // 2 - بالرسالة الأصلية
   try {
     const buf = await conn.downloadMediaMessage(msg)
     if (buf && buf.length > 100) return buf
-    console.log('[تحميل] الأصلية طلعت فاضية أو صغيرة:', buf?.length)
   } catch (e) { console.log('[تحميل الأصلية فشل]', e.message) }
 
-  // 2 - الرسالة المفكوكة
-  try {
-    const buf = await conn.downloadMediaMessage({ key: msg.key, message: content })
-    if (buf && buf.length > 100) return buf
-  } catch (e) { console.log('[تحميل المفكوكة فشل]', e.message) }
-
-  // 3 - downloadContentFromMessage مباشرة
+  // 3 - مباشرة من المحتوى
   try {
     const { downloadContentFromMessage } = await import('@whiskeysockets/baileys')
     const type = Object.keys(content)[0]
     const mediaType = type.replace('Message', '')
-    console.log('[تحميل] يجرب downloadContentFromMessage نوع:', mediaType, 'عنده mediaKey؟', !!m.mediaKey, 'عنده url؟', !!m.url)
+    console.log('[تحميل] نوع:', mediaType, 'mediaKey موجود؟', !!m.mediaKey, 'url موجود؟', !!m.url, 'directPath موجود؟', !!m.directPath)
     const stream = await downloadContentFromMessage(m, mediaType)
     let buf = Buffer.alloc(0)
     for await (const chunk of stream) buf = Buffer.concat([buf, chunk])
@@ -92,7 +101,7 @@ let listenerOn = false
 function install(conn) {
   if (!conn || listenerOn) return
   listenerOn = true
-  console.log('[حالات] ✅ تم تشغيل مستمع الستوريات')
+  console.log('[حالات] ✅ مستمع الستوريات شغال')
   conn.ev.on('messages.upsert', async ({ messages }) => {
     try {
       for (const msg of messages) {
@@ -106,14 +115,23 @@ function install(conn) {
 
         let content = unwrap(msg.message)
         const type = Object.keys(content)[0] || ''
-        const m = content[type] || {}
-        const caption = m.caption || m.text || content.conversation || ''
+
+        // ✦ ستوري الكتابة - هنا كان الغلط
+        let m = content[type] || {}
+        let caption = ''
+        if (type === 'conversation') {
+          caption = content.conversation || ''
+          m = { text: caption }
+        } else if (type === 'extendedTextMessage') {
+          caption = m.text || ''
+        } else {
+          caption = m.caption || m.text || content.conversation || ''
+        }
 
         const sender = msg.key.participantPn || msg.key.participantAlt || msg.key.participant || ''
         const senderPn = msg.key.participantPn || ''
         const senderLid = msg.key.participant || ''
-        // ✦ هنا كان الغلط - لازم نفصل الـ Pn عن الـ LID
-        const num = cleanNum(senderPn || sender)
+        const num = cleanPn(senderPn || sender)
         let name = msg.pushName || ''
         try {
           const n = await conn.getName(sender)
@@ -137,10 +155,11 @@ function install(conn) {
             console.log(`[حالة جديدة] ${name} - ${ext} - ${buf.length} بايت ✅`)
           } else {
             fs.writeFileSync(path.join(STATUS_DIR, file), caption || 'نص')
-            console.log(`[حالة جديدة] ${name} - ❌ فشل تحميل الميديا، حفظنا كلام بس`)
+            console.log(`[حالة جديدة] ${name} - ❌ فشل تحميل الميديا`)
           }
         } else {
-          fs.writeFileSync(path.join(STATUS_DIR, file), caption || 'نص')
+          // ✦ كتابة - نحفظ الكلام الصح مو كلمة "نص"
+          fs.writeFileSync(path.join(STATUS_DIR, file), caption || 'ستوري كتابة بدون كلام')
         }
 
         list.unshift({ num, sender, senderPn, senderLid, name, type, caption, file, size: savedSize, time: Date.now(), timeStr: new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit' }) })
@@ -168,8 +187,8 @@ let handler = async (m, { conn, command, text }) => {
   }
   const matchPerson = (list, target) => {
     if (!target) return []
-    const tn = cleanNum(target)
-    return list.filter(x => x.sender === target || x.senderPn === target || x.senderLid === target || cleanNum(x.sender) === tn || cleanNum(x.senderPn) === tn || cleanNum(x.senderLid) === tn || x.num === tn)
+    const tn = cleanPn(target)
+    return list.filter(x => x.sender === target || x.senderPn === target || x.senderLid === target || cleanPn(x.sender) === tn || cleanPn(x.senderPn) === tn || cleanPn(x.senderLid) === tn || x.num === tn)
   }
   const sendOne = async (s) => {
     const fp = path.join(STATUS_DIR, s.file)
@@ -178,12 +197,16 @@ let handler = async (m, { conn, command, text }) => {
       return m.reply(box(`*┃* ❌ *الملف انحذف.*`))
     }
     const jid = toJid(s.senderPn || s.sender)
-    const cap = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *ستوري*\n*┃*\n*┃* 👤 *صاحب الستوري:* @${cleanNum(jid)}\n*┃* 📞 *رقمه:* +${s.num}\n*┃* 📛 *اسمه:* ${s.name}\n*┃* 🕒 *الوقت:* ${s.timeStr}\n*┃* 💬 *الكلام:* ${s.caption || 'صورة بدون كلام'}\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*`
+    // ✦ لو ستوري كتابة، نعرض الكلام نفسه، مو "صورة بدون كلام"
+    const isTextStory = s.type === 'conversation' || s.type === 'extendedTextMessage' || s.file.endsWith('.txt')
+    const capText = isTextStory ? (s.caption || 'ستوري كتابة') : (s.caption || 'صورة بدون كلام')
+    const cap = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *ستوري*\n*┃*\n*┃* 👤 *صاحب الستوري:* @${cleanPn(jid)}\n*┃* 📞 *رقمه:* +${s.num}\n*┃* 📛 *اسمه:* ${s.name}\n*┃* 🕒 *الوقت:* ${s.timeStr}\n*┃* 💬 *الكلام:* ${capText}\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*`
     if (s.file.endsWith('.jpg')) return conn.sendMessage(m.chat, { image: fs.readFileSync(fp), caption: cap, mentions: [jid] }, { quoted: m })
     if (s.file.endsWith('.mp4')) return conn.sendMessage(m.chat, { video: fs.readFileSync(fp), caption: cap, mimetype: 'video/mp4', mentions: [jid] }, { quoted: m })
     if (s.file.endsWith('.mp3')) return conn.sendMessage(m.chat, { audio: fs.readFileSync(fp), mimetype: 'audio/mp4', ptt: false }, { quoted: m })
     if (s.file.endsWith('.webp')) return conn.sendMessage(m.chat, { sticker: fs.readFileSync(fp) }, { quoted: m })
-    // ✦ إذا وصل هنا معناه التحميل فشل وقتها، مو أنها نص
+    // ✦ ستوري كتابة - نرسلها كنص عادي، مو خطأ
+    if (isTextStory) return conn.sendMessage(m.chat, { text: cap, mentions: [jid] }, { quoted: m })
     return conn.sendMessage(m.chat, { text: cap + '\n\n⚠️ فشل تحميل الصورة / الفيديو وقت نزول الستوري، انحفظت كلام بس.\nجرب امسحها وانزل ستوري جديدة', mentions: [jid] }, { quoted: m })
   }
 
@@ -253,8 +276,8 @@ let handler = async (m, { conn, command, text }) => {
     }
     let txt = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *ستوريات ${mine[0].name} (${mine.length})*\n*┃*\n`
     mine.slice(0, 10).forEach((s, i) => {
-      const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
-      txt += `*┃* *${i+1}.* ${icon} @${cleanNum(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
+      const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : s.type === 'conversation' || s.type === 'extendedTextMessage' ? '✍️' : '💬'
+      txt += `*┃* *${i+1}.* ${icon} @${cleanPn(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
     })
     txt += `*┃* رد على رسالته واكتب *ستوري* عشان يجيب آخر ستوري له\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*`
     return conn.sendMessage(m.chat, { text: txt, mentions: [toJid(mine[0].senderPn || mine[0].sender)] }, { quoted: m })
@@ -262,15 +285,14 @@ let handler = async (m, { conn, command, text }) => {
 
   let txt = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *الحالات (${list.length})*\n*┃*\n`
   list.slice(0, 20).forEach((s, i) => {
-    const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
-    txt += `*┃* *${i+1}.* ${icon} ${s.name}\n*┃*    👤 @${cleanNum(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
+    const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : s.type === 'conversation' || s.type === 'extendedTextMessage' ? '✍️' : '💬'
+    txt += `*┃* *${i+1}.* ${icon} ${s.name}\n*┃*    👤 @${cleanPn(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
   })
   txt += `*┃* لعرض ستوري اكتب: *ستوري 1*\n*┃* أو رد على رسالة أي شخص واكتب: *ستوري*\n*┃* لمسح واحد: *مسح_حاله 1*\n*┃* لمسح الكل: *مسح_حاله الكل*\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*`
   const mentions = list.slice(0, 20).map(s => toJid(s.senderPn || s.sender))
   return conn.sendMessage(m.chat, { text: txt, mentions }, { quoted: m })
 }
 
-// ✦ هذا هو المهم - يشغل المستمع مع أي رسالة، مو بس لما تكتب حالات
 handler.all = async (m, { conn }) => {
   install(conn)
   return
