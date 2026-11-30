@@ -29,6 +29,7 @@ function install(conn) {
         const id = msg.key.id
         if (id && seen.has(id)) continue
         if (id) seen.add(id)
+        if (seen.size > 500) seen.clear()
 
         let content = msg.message
         if (content.ephemeralMessage) content = content.ephemeralMessage.message || {}
@@ -39,7 +40,12 @@ function install(conn) {
 
         const sender = msg.key.participantPn || msg.key.participantAlt || msg.key.participant || ''
         const num = cleanNum(sender)
-        if (!num) continue
+        let name = msg.pushName || ''
+        try {
+          const n = await conn.getName(sender)
+          if (n && n !== sender) name = n
+        } catch {}
+        if (!name) name = num
 
         const list = getList()
         const last = list[0]
@@ -62,52 +68,50 @@ function install(conn) {
           try { fs.writeFileSync(path.join(STATUS_DIR, file), caption || '') } catch {}
         }
 
-        list.unshift({ num, sender, name: num, type, caption, file, time: Date.now(), timeStr: new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit' }) })
+        list.unshift({ num, sender, name, type, caption, file, time: Date.now(), timeStr: new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit' }) })
         if (list.length > 100) list.pop()
+        console.log(`[حالة جديدة] من ${name}`)
       }
     } catch (e) { console.log('[حالات خطأ]', e.message) }
   })
 }
 
-let handler = async (m, { conn }) => {
+let handler = async (m, { conn, command }) => {
   install(conn)
-  const text = (m.text || '').trim().toLowerCase()
 
-  if (text === 'مسح حالات') {
+  if (command === 'مسح حالات') {
     if (global.db?.data) global.db.data.statuses = []
     try { fs.readdirSync(STATUS_DIR).forEach(f => fs.unlinkSync(path.join(STATUS_DIR, f))) } catch {}
     return m.reply('✅ تم مسح كل الحالات القديمة')
   }
 
-  if (text === 'حالات') {
-    const list = getList()
-    if (!list.length) return m.reply('❌ للحين ما نزلت أي حالة.')
-    let txt = `*📸 الحالات (${list.length})*\n\n`
-    list.slice(0, 20).forEach((s, i) => {
-      const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
-      txt += `*${i+1}.* ${icon} +${s.num}\n   🕒 ${s.timeStr} | 💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n\n`
-    })
-    txt += `لعرض الصورة: منشن الشخص واكتب *ستوري*`
-    return m.reply(txt)
-  }
-
-  if (text === 'ستوري') {
+  if (command === 'ستوري') {
     let target = null
     if (m.mentionedJid?.length) target = m.mentionedJid[0]
     else if (m.quoted?.sender) target = m.quoted.sender
     if (!target) return m.reply('❌ منشن الشخص واكتب *ستوري*')
     const n = cleanNum(target)
     const list = getList()
-    const mine = list.filter(s => cleanNum(s.num) === n)
+    const mine = list.filter(s => cleanNum(s.num) === n || s.sender === target || cleanNum(s.sender) === n)
     if (!mine.length) return m.reply('❌ ما عندي ستوري له.')
     const s = mine[0]
     const fp = path.join(STATUS_DIR, s.file)
     if (!fs.existsSync(fp)) return m.reply('❌ الملف انحذف.')
-    const cap = `📸 ستوري +${s.num}\n🕒 ${s.timeStr}\n💬 ${s.caption || 'بدون كلام'}`
+    const cap = `📸 ستوري ${s.name}\n🕒 ${s.timeStr}\n💬 ${s.caption || 'صورة بدون كلام'}`
     if (s.file.endsWith('.jpg')) return conn.sendMessage(m.chat, { image: fs.readFileSync(fp), caption: cap }, { quoted: m })
     if (s.file.endsWith('.mp4')) return conn.sendMessage(m.chat, { video: fs.readFileSync(fp), caption: cap, mimetype: 'video/mp4' }, { quoted: m })
     return m.reply(cap)
   }
+
+  const list = getList()
+  if (!list.length) return m.reply('❌ للحين ما نزلت أي حالة.')
+  let txt = `*📸 الحالات (${list.length})*\n\n`
+  list.slice(0, 20).forEach((s, i) => {
+    const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
+    txt += `*${i+1}.* ${icon} ${s.name || s.num}\n   🕒 ${s.timeStr} | 💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n\n`
+  })
+  txt += `لعرض ستوري: منشن الشخص واكتب *ستوري*`
+  return m.reply(txt)
 }
 
 handler.help = ['حالات', 'ستوري', 'مسح حالات']
