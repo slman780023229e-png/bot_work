@@ -14,6 +14,12 @@ const getQuotedSender = (m) => {
   return m.quoted?.sender || m.quoted?.participant || m.quoted?.key?.participant || m.msg?.contextInfo?.participant || m.message?.extendedTextMessage?.contextInfo?.participant || null
 }
 
+// ✦ تفاعل يناسب الحالات
+async function react(conn, m, emoji) {
+  try { await conn.sendMessage(m.chat, { react: { text: emoji, key: m.key } }) } catch {}
+}
+const box = (lines) => `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n${lines}\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`
+
 function loadList() {
   try {
     if (fs.existsSync(STATUS_FILE)) {
@@ -28,31 +34,39 @@ function saveList(list) {
   try { if (global.db?.data) global.db.data.statuses = list } catch {}
 }
 function getList() {
-  try { if (global.db?.data?.statuses?.length) return global.db.data.statuses } catch {}
   const list = loadList()
   try { if (global.db?.data) global.db.data.statuses = list } catch {}
   return list
 }
 
-// تحميل قوي: يجرب 3 طرق
-async function downloadStatus(conn, msg, content) {
-  // الطريقة 1: الرسالة الأصلية كاملة
+function unwrap(content) {
+  let c = content || {}
+  for (let i = 0; i < 5; i++) {
+    if (c.ephemeralMessage) c = c.ephemeralMessage.message || {}
+    else if (c.viewOnceMessage) c = c.viewOnceMessage.message || {}
+    else if (c.viewOnceMessageV2) c = c.viewOnceMessageV2.message || {}
+    else if (c.viewOnceMessageV2Extension) c = c.viewOnceMessageV2Extension.message || {}
+    else break
+  }
+  return c
+}
+
+async function downloadStatus(conn, msg, content, m) {
   try {
-    const buf = await conn.downloadMediaMessage(msg)
+    const { downloadContentFromMessage } = await import('@whiskeysockets/baileys')
+    const type = Object.keys(content)[0]
+    const mediaType = type.replace('Message', '')
+    const stream = await downloadContentFromMessage(m, mediaType)
+    let buf = Buffer.alloc(0)
+    for await (const chunk of stream) buf = Buffer.concat([buf, chunk])
     if (buf && buf.length > 100) return buf
   } catch (e) { console.log('[تحميل 1 فشل]', e.message) }
-  // الطريقة 2: المحتوى المفكوك
   try {
     const buf = await conn.downloadMediaMessage({ ...msg, message: content })
     if (buf && buf.length > 100) return buf
   } catch (e) { console.log('[تحميل 2 فشل]', e.message) }
-  // الطريقة 3: downloadContentFromMessage
   try {
-    const { downloadContentFromMessage } = await import('@whiskeysockets/baileys')
-    const type = Object.keys(content)[0]
-    const stream = await downloadContentFromMessage(content[type], type.replace('Message', ''))
-    let buf = Buffer.alloc(0)
-    for await (const chunk of stream) buf = Buffer.concat([buf, chunk])
+    const buf = await conn.downloadMediaMessage(msg)
     if (buf && buf.length > 100) return buf
   } catch (e) { console.log('[تحميل 3 فشل]', e.message) }
   return null
@@ -74,9 +88,7 @@ function install(conn) {
         if (id) seen.add(id)
         if (seen.size > 500) seen.clear()
 
-        let content = msg.message
-        if (content.ephemeralMessage) content = content.ephemeralMessage.message || {}
-        if (content.viewOnceMessage) content = content.viewOnceMessage.message || {}
+        let content = unwrap(msg.message)
         const type = Object.keys(content)[0] || ''
         const m = content[type] || {}
         const caption = m.caption || m.text || content.conversation || ''
@@ -99,7 +111,7 @@ function install(conn) {
         let file = `${num}_${Date.now()}.txt`
         let savedSize = 0
         if (type === 'imageMessage' || type === 'videoMessage' || type === 'audioMessage' || type === 'stickerMessage') {
-          const buf = await downloadStatus(conn, msg, content)
+          const buf = await downloadStatus(conn, msg, content, m)
           if (buf) {
             const ext = type === 'imageMessage' ? 'jpg' : type === 'videoMessage' ? 'mp4' : type === 'audioMessage' ? 'mp3' : 'webp'
             file = `${num}_${Date.now()}.${ext}`
@@ -144,10 +156,12 @@ let handler = async (m, { conn, command, text }) => {
   }
   const sendOne = async (s) => {
     const fp = path.join(STATUS_DIR, s.file)
-    if (!fs.existsSync(fp)) return m.reply('❌ الملف انحذف.')
+    if (!fs.existsSync(fp)) {
+      await react(conn, m, '❌')
+      return m.reply(box(`*┃* ❌ *الملف انحذف.*`))
+    }
     const jid = toJid(s.senderPn || s.sender)
-    const cap = `📸 *ستوري*\n\n👤 صاحب الستوري: @${cleanNum(jid)}\n📞 رقمه: +${s.num}\n📛 اسمه: ${s.name}\n🕒 الوقت: ${s.timeStr}\n💬 الكلام: ${s.caption || 'صورة بدون كلام'}`
-    // مهم: نتأكد ان الملف صورة / فيديو فعلا، مو txt
+    const cap = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *ستوري*\n*┃*\n*┃* 👤 *صاحب الستوري:* @${cleanNum(jid)}\n*┃* 📞 *رقمه:* +${s.num}\n*┃* 📛 *اسمه:* ${s.name}\n*┃* 🕒 *الوقت:* ${s.timeStr}\n*┃* 💬 *الكلام:* ${s.caption || 'صورة بدون كلام'}\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`
     if (s.file.endsWith('.jpg')) return conn.sendMessage(m.chat, { image: fs.readFileSync(fp), caption: cap, mentions: [jid] }, { quoted: m })
     if (s.file.endsWith('.mp4')) return conn.sendMessage(m.chat, { video: fs.readFileSync(fp), caption: cap, mimetype: 'video/mp4', mentions: [jid] }, { quoted: m })
     if (s.file.endsWith('.mp3')) return conn.sendMessage(m.chat, { audio: fs.readFileSync(fp), mimetype: 'audio/mp4', ptt: false }, { quoted: m })
@@ -157,61 +171,88 @@ let handler = async (m, { conn, command, text }) => {
 
   if (cmd === 'مسح حاله' || cmd === 'مسح حالة' || cmd === 'مسح حالات' || cmd === 'مسح') {
     const list = getList()
-    if (!list.length) return m.reply('❌ ما فيه حالات عشان امسحها.')
+    if (!list.length) {
+      await react(conn, m, '❌')
+      return m.reply(box(`*┃* ❌ *ما فيه حالات عشان امسحها.* 📸`))
+    }
     if (!arg || arg === 'الكل' || arg === 'كل' || arg.toLowerCase() === 'all') {
       list.forEach(s => { try { fs.unlinkSync(path.join(STATUS_DIR, s.file)) } catch {} })
       saveList([])
-      return m.reply('✅ تم مسح كل الحالات (الكل)')
+      await react(conn, m, '🗑️')
+      return m.reply(box(`*┃* 🗑️ *تم مسح كل الحالات (الكل)* 📸\n*┃* ✅ *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*`))
     }
     const n = parseInt(arg)
-    if (isNaN(n) || n < 1 || n > list.length) return m.reply(`❌ اكتب رقم صحيح.\nمثال: *مسح_حاله 1*\nأو: *مسح_حاله الكل*\n\nعندك ${list.length} حالة`)
+    if (isNaN(n) || n < 1 || n > list.length) {
+      await react(conn, m, '❌')
+      return m.reply(box(`*┃* ❌ *اكتب رقم صحيح.*\n*┃*\n*┃* مثال: *مسح_حاله 1*\n*┃* أو: *مسح_حاله الكل*\n*┃*\n*┃* عندك ${list.length} حالة`))
+    }
     const removed = list.splice(n - 1, 1)[0]
     try { fs.unlinkSync(path.join(STATUS_DIR, removed.file)) } catch {}
     saveList(list)
-    return m.reply(`✅ تم مسح ستوري رقم ${n}\n👤 صاحبها: ${removed.name}\n📞 +${removed.num}`)
+    await react(conn, m, '✅')
+    return m.reply(box(`*┃* ✅ *تم مسح ستوري رقم ${n}* 🗑️\n*┃* 👤 *صاحبها:* ${removed.name}\n*┃* 📞 *+${removed.num}*`))
   }
 
   if (cmd === 'ستوري') {
     const list = getList()
-    if (!list.length) return m.reply('❌ ما عندي أي ستوري.\nاكتب *حالات* أول شي')
+    if (!list.length) {
+      await react(conn, m, '❌')
+      return m.reply(box(`*┃* ❌ *ما عندي أي ستوري.* 📸\n*┃* اكتب *حالات* أول شي`))
+    }
     const n = parseInt(arg)
-    if (!isNaN(n) && n >= 1 && n <= list.length) return sendOne(list[n - 1])
+    if (!isNaN(n) && n >= 1 && n <= list.length) {
+      await react(conn, m, '📸')
+      return sendOne(list[n - 1])
+    }
     const target = getTarget()
     if (target) {
       const mine = matchPerson(list, target)
-      if (!mine.length) return m.reply('❌ هذا الشخص ما عنده ستوري عندي.\nجرب اكتب *حالات* وشوف مين منزل ستوري')
+      if (!mine.length) {
+        await react(conn, m, '❌')
+        return m.reply(box(`*┃* ❌ *هذا الشخص ما عنده ستوري عندي.*\n*┃* جرب اكتب *حالات* وشوف مين منزل ستوري`))
+      }
+      await react(conn, m, '📸')
       return sendOne(mine[0])
     }
-    return m.reply('❌ اكتب *ستوري 1*\nأو رد على رسالة الشخص واكتب *ستوري*')
+    await react(conn, m, '❌')
+    return m.reply(box(`*┃* ❌ *اكتب ستوري 1*\n*┃* أو رد على رسالة الشخص واكتب *ستوري*`))
   }
 
   const list = getList()
-  if (!list.length) return m.reply('❌ للحين ما نزلت أي حالة.')
+  if (!list.length) {
+    await react(conn, m, '❌')
+    return m.reply(box(`*┃* ❌ *للحين ما نزلت أي حالة.* 📸`))
+  }
+  await react(conn, m, '📸')
+
   const isReply = !!getQuotedSender(m) || !!m.mentionedJid?.length
   const target = getTarget()
   if (isReply && target) {
     const mine = matchPerson(list, target)
-    if (!mine.length) return m.reply('❌ هذا الشخص ما عنده ستوري عندي.')
-    let txt = `*📸 ستوريات ${mine[0].name} (${mine.length})*\n\n`
+    if (!mine.length) {
+      await react(conn, m, '❌')
+      return m.reply(box(`*┃* ❌ *هذا الشخص ما عنده ستوري عندي.*`))
+    }
+    let txt = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *ستوريات ${mine[0].name} (${mine.length})*\n*┃*\n`
     mine.slice(0, 10).forEach((s, i) => {
       const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
-      txt += `*${i+1}.* ${icon} @${cleanNum(toJid(s.senderPn || s.sender))}\n   📞 +${s.num} | 🕒 ${s.timeStr}\n   💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n\n`
+      txt += `*┃* *${i+1}.* ${icon} @${cleanNum(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
     })
-    txt += `رد على رسالته واكتب *ستوري* عشان يجيب آخر ستوري له`
+    txt += `*┃* رد على رسالته واكتب *ستوري* عشان يجيب آخر ستوري له\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`
     return conn.sendMessage(m.chat, { text: txt, mentions: [toJid(mine[0].senderPn || mine[0].sender)] }, { quoted: m })
   }
 
-  let txt = `*📸 الحالات (${list.length})*\n\n`
+  let txt = `*◇❐ ═━━╾ 📸 ╼━━═ ❐◇*\n*┃* 📸 *الحالات (${list.length})*\n*┃*\n`
   list.slice(0, 20).forEach((s, i) => {
     const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
-    txt += `*${i+1}.* ${icon} ${s.name}\n   👤 @${cleanNum(toJid(s.senderPn || s.sender))}\n   📞 +${s.num} | 🕒 ${s.timeStr}\n   💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n\n`
+    txt += `*┃* *${i+1}.* ${icon} ${s.name}\n*┃*    👤 @${cleanNum(toJid(s.senderPn || s.sender))}\n*┃*    📞 +${s.num} | 🕒 ${s.timeStr}\n*┃*    💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n*┃*\n`
   })
-  txt += `لعرض ستوري اكتب: *ستوري 1*\nأو رد على رسالة أي شخص واكتب: *ستوري*\nلمسح واحد: *مسح_حاله 1*\nلمسح الكل: *مسح_حاله الكل*`
+  txt += `*┃* لعرض ستوري اكتب: *ستوري 1*\n*┃* أو رد على رسالة أي شخص واكتب: *ستوري*\n*┃* لمسح واحد: *مسح_حاله 1*\n*┃* لمسح الكل: *مسح_حاله الكل*\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`
   const mentions = list.slice(0, 20).map(s => toJid(s.senderPn || s.sender))
   return conn.sendMessage(m.chat, { text: txt, mentions }, { quoted: m })
 }
 
 handler.help = ['حالات', 'ستوري', 'مسح_حاله']
-handler.tags = ['all']
+handler.tags = ['tools']
 handler.command = /^(حالات|ستوري|مسح_حاله|مسح_حالة|مسح_حالات|مسح)$/i
 export default handler
