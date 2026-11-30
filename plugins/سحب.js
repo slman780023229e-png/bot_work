@@ -66,23 +66,7 @@ async function react(conn, m, emoji) {
     try { await conn.sendMessage(m.chat, { react: { text: emoji, key: m.key } }) } catch {}
 }
 
-// ✦ جديد: يحول رابط GitHub الطويل لصيغة jsDelivr الأقصر ✦
-function makeGithubShort(rawUrl) {
-    try {
-        const m = String(rawUrl || '').match(/raw\.githubusercontent\.com\/([^\/]+)\/([^\/]+)\/([^\/]+)\/(.+)/)
-        if (m) {
-            let repo = m[2]
-            if (repo === '-arthur-media') repo = 'arthur'
-            return `https://cdn.jsdelivr.net/gh/${m[1]}/${repo}@${m[3]}/${m[4]}`
-        }
-        // لو الرابط فيه الاسم القديم نصلحه
-        if (String(rawUrl).includes('-arthur-media')) return String(rawUrl).replace('-arthur-media', 'arthur')
-    } catch {}
-    return rawUrl
-}
-
 async function shortenLink(longUrl) {
-    longUrl = makeGithubShort(longUrl)
     const encoded = encodeURIComponent(longUrl)
     try {
         const r1 = await fetch(`https://is.gd/create.php?format=simple&url=${encoded}`)
@@ -90,9 +74,9 @@ async function shortenLink(longUrl) {
         if (r1.ok && t1.startsWith('https://is.gd/')) return t1
     } catch {}
     try {
-        const r2 = await fetch(`https://v.gd/create.php?format=simple&url=${encoded}`)
+        const r2 = await fetch(`https://tinyurl.com/api-create.php?url=${encoded}`)
         const t2 = (await r2.text()).trim()
-        if (r2.ok && t2.startsWith('https://v.gd/')) return t2
+        if (r2.ok && t2.startsWith('https://tinyurl.com/')) return t2
     } catch {}
     try {
         const r3 = await fetch('https://cleanuri.com/api/v1/shorten', {
@@ -109,24 +93,26 @@ async function shortenLink(longUrl) {
 // ============ ✦ حذف من غيت هاب ✦ ============
 function gh() {
     loadEnvFromPossiblePaths()
-    let repo = String(process.env.GH_MEDIA_REPO || '').trim()
-    if (repo === '-arthur-media') repo = 'arthur'
     return {
         token: String(process.env.GH_MEDIA_TOKEN || '').trim(),
         owner: String(process.env.GH_MEDIA_OWNER || '').trim(),
-        repo,
+        repo: String(process.env.GH_MEDIA_REPO || '').trim(),
         branch: String(process.env.GH_MEDIA_BRANCH || 'main').trim()
     }
 }
 
+// ✦ القائمة الجديدة - تجيب كل الملفات من كل المجلدات
 async function listGithubFiles() {
     const { token, owner, repo, branch } = gh()
     if (!token || !owner || !repo) throw new Error('غيت هاب مو مضبوط في env')
     const headers = { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'User-Agent': 'ArthurBot/2.0' }
+
+    // نجيب شجرة الملفات كلها - كل المجلدات دفعة وحدة
     const treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`
     const res = await fetch(treeUrl, { headers })
     const data = await res.json().catch(() => null)
     if (!res.ok) throw new Error(data?.message || `GitHub: HTTP ${res.status}`)
+
     let all = []
     if (Array.isArray(data?.tree)) {
         for (const f of data.tree) {
@@ -136,12 +122,15 @@ async function listGithubFiles() {
             all.push({ name, path: f.path, sha: f.sha, size: f.size || 0 })
         }
     }
+
+    // لو الشجرة فاضية، نجرب الطريقة القديمة
     if (!all.length) {
         const url = `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}`
         const r2 = await fetch(url, { headers })
         const d2 = await r2.json().catch(() => null)
         if (Array.isArray(d2)) for (const f of d2) if (f.type === 'file') all.push({ name: f.name, path: f.path, sha: f.sha, size: f.size })
     }
+
     all.sort((a, b) => b.name.localeCompare(a.name))
     return all
 }
@@ -160,6 +149,8 @@ async function deleteGithubFile(file) {
 
 async function handleDelete(m, conn, text) {
     const raw = (text || '').trim()
+
+    // .حذف_سحب بدون شي = القائمة
     if (!raw) {
         await react(conn, m, '📋')
         await conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* 📋 جاري جلب قائمة غيت هاب...\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
@@ -176,8 +167,11 @@ async function handleDelete(m, conn, text) {
             return conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* ❌ ${e.message}\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
         }
     }
+
     let target = raw.replace(/^(غيتهاب|github|قيت|غيت)\s+/i, '').trim()
     const isAll = /^(الكل|كل|all)$/i.test(target)
+
+    // حذف الكل
     if (isAll) {
         await react(conn, m, '⚠️')
         await conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* ⚠️ جاري حذف الكل من غيت هاب...\n*┃* ⏳ لا تطلع، هذا ياخذ وقت\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
@@ -196,6 +190,8 @@ async function handleDelete(m, conn, text) {
             return conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* ❌ ${e.message}\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
         }
     }
+
+    // حذف بالرقم أو بالاسم
     await react(conn, m, '🗑️')
     try {
         const all = await listGithubFiles()
@@ -218,6 +214,7 @@ async function handleDelete(m, conn, text) {
     }
 }
 
+// ============ ✦ رفع ✦ ============
 async function handleUpload(m, conn, text) {
     const q = m.quoted ? m.quoted : m
     const mime = (q.msg || q).mimetype || q.mediaType || ''
@@ -296,6 +293,7 @@ async function handleUpload(m, conn, text) {
             await react(conn, m, '🔗')
             await conn.reply(m.chat, `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n*┃* 🔗 تم الرفع، جاري اختصار الرابط...\n*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
             const shortUrl = await shortenLink(result.url)
+            const isShortened = shortUrl !== result.url
             await react(conn, m, '✅')
             return conn.reply(m.chat,
                 `*◇❐ ═━━╾ ⚡ ╼━━═ ❐◇*\n` +
@@ -303,7 +301,9 @@ async function handleUpload(m, conn, text) {
                 `*┃*\n` +
                 `*┃* 📤 *السيرفر:* ${result.server || serverShow} (${serverKey})\n` +
                 `*┃* 📁 *الاسم:* ${safeName}\n` +
-                `*┃* 🔗 *الرابط:* ${shortUrl}\n` +
+                `*┃* 🔗 *الرابط:* ${shortUrl}` +
+                (isShortened ? `` : `\n*┃* ⚠️ *ملاحظة:* تعذر الاختصار، هذا الرابط الأصلي`) +
+                `\n*┃* ☁️ *الرابط الأصلي:* ${result.url}\n` +
                 `*◇❐ ═━━╾ ✦ ╼━━═ ❐◇*`, m)
         }
         await react(conn, m, '❌')
@@ -314,6 +314,7 @@ async function handleUpload(m, conn, text) {
     }
 }
 
+// ============ ✦ الموجه الرئيسي ✦ ============
 const handler = async (m, { conn, text, command }) => {
     const body = (m.text || m.msg?.text || m.msg?.caption || '').trim()
     const firstWord = body.replace(/^[.,!\/]/, '').split(/\s+/)[0]?.toLowerCase() || ''
