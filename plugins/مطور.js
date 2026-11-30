@@ -71,7 +71,7 @@ END:VCARD`
             m.chat,
             {
                 video: {
-                    url: 'https://files.catbox.moe/samb4m.mp4'
+                    url: 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/bot/arthur_1796075674023.jpg'
                 },
                 mimetype: 'video/mp4',
                 caption: '*𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ⚡*'
