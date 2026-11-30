@@ -76,7 +76,7 @@ function install(conn) {
   })
 }
 
-let handler = async (m, { conn, command }) => {
+let handler = async (m, { conn, command, text }) => {
   install(conn)
 
   if (command === 'مسح حالات') {
@@ -86,15 +86,23 @@ let handler = async (m, { conn, command }) => {
   }
 
   if (command === 'ستوري') {
-    let target = null
-    if (m.mentionedJid?.length) target = m.mentionedJid[0]
-    else if (m.quoted?.sender) target = m.quoted.sender
-    if (!target) return m.reply('❌ منشن الشخص واكتب *ستوري*')
-    const n = cleanNum(target)
     const list = getList()
-    const mine = list.filter(s => cleanNum(s.num) === n || s.sender === target || cleanNum(s.sender) === n)
-    if (!mine.length) return m.reply('❌ ما عندي ستوري له.')
-    const s = mine[0]
+    if (!list.length) return m.reply('❌ ما عندي أي ستوري.\nاكتب *حالات* أول شي')
+    // ستوري 1 - ستوري 2 ... أسهل طريقة وما تحتاج منشن
+    const numArg = parseInt((text || '').trim())
+    let s = null
+    if (!isNaN(numArg) && numArg >= 1 && numArg <= list.length) {
+      s = list[numArg - 1]
+    } else if (m.mentionedJid?.length) {
+      const target = m.mentionedJid[0]
+      const n = cleanNum(target)
+      s = list.find(x => cleanNum(x.num) === n || x.sender === target || cleanNum(x.sender) === n)
+    } else if (m.quoted?.sender) {
+      const target = m.quoted.sender
+      const n = cleanNum(target)
+      s = list.find(x => cleanNum(x.num) === n || x.sender === target || cleanNum(x.sender) === n)
+    }
+    if (!s) return m.reply('❌ اكتب *ستوري 1*\nمثال: ستوري 1\n\nأو اكتب *حالات* وشوف رقم الستوري اللي تبيه')
     const fp = path.join(STATUS_DIR, s.file)
     if (!fs.existsSync(fp)) return m.reply('❌ الملف انحذف.')
     const cap = `📸 ستوري ${s.name}\n🕒 ${s.timeStr}\n💬 ${s.caption || 'صورة بدون كلام'}`
@@ -110,7 +118,7 @@ let handler = async (m, { conn, command }) => {
     const icon = s.file.endsWith('.jpg') ? '🖼️' : s.file.endsWith('.mp4') ? '🎥' : '💬'
     txt += `*${i+1}.* ${icon} ${s.name || s.num}\n   🕒 ${s.timeStr} | 💬 ${(s.caption || 'بدون كلام').slice(0, 30)}\n\n`
   })
-  txt += `لعرض ستوري: منشن الشخص واكتب *ستوري*`
+  txt += `لعرض ستوري اكتب: *ستوري 1*`
   return m.reply(txt)
 }
 
