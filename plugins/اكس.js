@@ -1,10 +1,7 @@
-// لعبة اكس او - XO - أزرار صغار جنب بعض بـ Button مو ButtonV2
-import { Button } from '../core/NIXCODE.js'
+// لعبة اكس او - XO - أزرار صغار جنب بعض بدون سهم بـ AIRich
+import { AIRich } from '../core/NIXCODE.js'
 import fetch from 'node-fetch'
 
-// ============================================
-// ✦ الأسماء الفخمة
-// ============================================
 let FANCY_NAMES = {
   '967780023229': '𝓢𝓪𝓵𝓶𝓪𝓷',
   '967783028397': '𝓢𝓪𝓵𝓶𝓪𝓷',
@@ -25,9 +22,6 @@ let getFancyName = (jid) => {
 let games = {}
 let points = {}
 
-// ============================================
-// ✦ الإطار فوق وتحت نفس الشي
-// ============================================
 let TOP = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let BOTTOM = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let frame = (body) => `${TOP}\n${body}\n${BOTTOM}`
@@ -71,34 +65,40 @@ let same = (a, b) => {
 }
 
 // ============================================
-// ✦ هنا السر: Button + addReply = صغار جنب بعض
-// ✦ ButtonV2 + addButton = طوال فوق بعض
+// ✦ هنا السر: AIRich + addSuggest = صغار جنب بعض بدون سهم
+// ✦ ButtonV2 = طوال / Button = صغار بس بسهم
 // ============================================
 async function sendGame(conn, chat, body, buttons = []) {
   let thumb = await getGameImage()
   let fullBody = frame(body)
   try {
-    let card = new Button(conn)
-      .setBody(fullBody)
+    let card = new AIRich(conn)
+      .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
       .setFooter('© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
-      .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑')
-      .setSubtitle('XO GAME')
 
-    if (thumb) card.setImage(thumb)
+    // الصورة
+    if (thumb) card.addImage(thumb)
 
-    // buttons = [['1','1'],['2','2']] -> كل واحد addReply
-    // هذول يطلعون صغار جنب بعض، مو طوال
-    for (let b of buttons) {
-      card.addReply(b[0], b[1])
+    // النص
+    card.addText(fullBody)
+
+    // الأزرار الصغار بدون سهم - هنا
+    // buttons = [['1','1'],['2','2']] -> ناخذ النص بس
+    // لما يضغط عليها، واتساب يرسل النص كرسالة "1" و all يمسكها
+    if (buttons.length) {
+      let labels = buttons.map(b => b[0])
+      // للوحة: 1 2 3 4 5 6 7 8 9
+      // للبداية: قبول / رفض
+      card.addSuggest(labels, { scroll: true })
     }
+
     return await card.send(chat)
   } catch (e) {
-    console.log('[XO] Button فشل:', e.message)
+    console.log('[XO] AIRich فشل:', e.message)
     return await conn.sendMessage(chat, { text: fullBody })
   }
 }
 
-// أزرار اللوحة: 1-9 الفاضية بس
 let getBoardButtons = (board) => {
   let btns = []
   for (let i = 0; i < 9; i++) {
@@ -117,8 +117,6 @@ function getSelectedId(m) {
   let pj = msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
   if (pj) { try { let p = typeof pj === 'string' ? JSON.parse(pj) : pj; if (p?.id) return String(p.id).trim() } catch {} }
   if (msg?.interactiveResponseMessage?.body?.text) return String(msg.interactiveResponseMessage.body.text).trim()
-  // ✦ quick_reply من Button يجي هنا
-  if (msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson) return ''
   return ''
 }
 
@@ -129,12 +127,9 @@ let handler = async (m, { conn, usedPrefix }) => {
   if (games[chat]) return m.reply(frame('⚠️ في لعبة شغالة حالياً'))
   if (!mentioned) return m.reply(frame(`❌ منشن الشخص\nمثال: ${usedPrefix}اكس @الشخص`))
   if (same(mentioned, sender)) return m.reply(frame('❌ ما تقدر تلعب مع نفسك 😂'))
-
   let nameX = getFancyName(sender)
   let nameO = getFancyName(mentioned)
-
   games[chat] = { playerX: sender, playerO: mentioned, nameX, nameO, board: ['','','','','','','','',''], turn: sender, status: 'waiting' }
-
   await sendGame(conn, chat,
     `🎮 تحدي اكس او\n${nameX} ❌ 🆚 ⭕ ${nameO}\n\nيا ${nameO} اكتب *قبول* أو اضغط الزر`,
     [['✅ قبول', 'قبول'], ['❌ رفض', 'رفض']]
@@ -150,6 +145,13 @@ handler.all = async (m, { conn }) => {
   let game = games[chat]
   if (!game) return
   let text = (getSelectedId(m) || m.text || m.body || '').trim().toLowerCase().replace(/^[.!/#]/, '')
+  // ✦ لو ضغط حبة Suggest، واتساب بيرسل نصها، مثلا "قبول" أو "1"
+  // عشان كذا نشيل الإيموجي لو فيه
+  text = text.replace(/✅|❌|🔄/g, '').trim()
+  // "✅ قبول" تصير "قبول"
+  if (text.includes('قبول')) text = 'قبول'
+  if (text.includes('رفض')) text = 'رفض'
+  if (text.includes('العب')) text = 'اكس'
   let sender = m.sender
 
   if (game.status === 'waiting') {
