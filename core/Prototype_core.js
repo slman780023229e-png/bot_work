@@ -31,31 +31,31 @@ function getRandom() {
 global.getUserName = async (jid, conn, m = null) => {
     try {
         if (!jid) return 'مجهول'
-        
+
         let userNumber = jid.split('@')[0].replace('lid_', '')
-        
+
         if (m && m.pushName && m.pushName !== userNumber && !m.pushName.match(/^\d+$/)) {
             return m.pushName
         }
-        
+
         if (m && m.name && m.name !== userNumber && !m.name.match(/^\d+$/)) {
             return m.name
         }
-        
+
         if (global.db?.data?.users && global.db.data.users[jid]?.name) {
             let name = global.db.data.users[jid].name
             if (name && name !== userNumber && !name.match(/^\d+$/)) {
                 return name
             }
         }
-        
+
         if (global.lastMessages && global.lastMessages.length > 0) {
             let lastMsg = global.lastMessages.find(msg => msg.sender === jid)
             if (lastMsg && lastMsg.senderName && lastMsg.senderName !== userNumber && !lastMsg.senderName.match(/^\d+$/)) {
                 return lastMsg.senderName
             }
         }
-        
+
         if (conn && typeof conn.getName === 'function') {
             try {
                 let name = await conn.getName(jid)
@@ -64,9 +64,9 @@ global.getUserName = async (jid, conn, m = null) => {
                 }
             } catch (e) {}
         }
-        
+
         return userNumber
-        
+
     } catch (e) {
         console.error('Error in getUserName:', e)
         return jid?.split('@')[0] || 'مجهول'
@@ -76,7 +76,7 @@ global.getUserName = async (jid, conn, m = null) => {
 global.getUserDisplay = async (jid, conn, m = null) => {
     let name = await global.getUserName(jid, conn, m)
     let number = jid?.split('@')[0]?.replace('lid_', '') || ''
-    
+
     if (name === number) {
         return name
     }
@@ -85,12 +85,12 @@ global.getUserDisplay = async (jid, conn, m = null) => {
 
 global.updateUserName = async (jid, name, conn) => {
     try {
-        if (!jid || !name) return
-        
+        if (!jid || !name || !global.db?.data?.users) return
+
         if (!global.db.data.users[jid]) {
             global.db.data.users[jid] = {}
         }
-        
+
         let oldName = global.db.data.users[jid].name
         if (!oldName || oldName.match(/^\d+$/) || oldName === jid.split('@')[0]) {
             global.db.data.users[jid].name = name
@@ -122,7 +122,7 @@ const {
 } = baileys
 
 export function makeWASocket(connectionOptions, options = {}) {
-    let conn = (global.opts['legacy'] ? makeWALegacySocket : _makeWaSocket)(connectionOptions)
+    let conn = (global.opts?.legacy ? makeWALegacySocket : _makeWaSocket)(connectionOptions)
 
     const originalRelayMessage = conn.relayMessage.bind(conn);
     const originalSendMessage = conn.sendMessage.bind(conn);
@@ -158,9 +158,9 @@ export function makeWASocket(connectionOptions, options = {}) {
                     }]
                 }]
             }];
-            
+
             const hasBizNode = opts.additionalNodes?.some(node => node.tag === 'biz');
-            
+
             const mergedOpts = {
                 ...opts,
                 additionalNodes: [
@@ -168,7 +168,7 @@ export function makeWASocket(connectionOptions, options = {}) {
                     ...(!hasBizNode ? defaultAdditionalNodes : [])
                 ]
             };
-            
+
             return await originalRelayMessage(jid, message, mergedOpts);
         },
         enumerable: true,
@@ -178,7 +178,7 @@ export function makeWASocket(connectionOptions, options = {}) {
     Object.defineProperty(conn, 'sendMessage', {
         value: async function(jid, content, options = {}) {
             const userJid = conn.user?.jid || conn.user?.id;
-            
+
             if (typeof content === 'object' &&
                 'disappearingMessagesInChat' in content &&
                 typeof content['disappearingMessagesInChat'] !== 'undefined' &&
@@ -197,25 +197,25 @@ export function makeWASocket(connectionOptions, options = {}) {
                     ephemeralDuration: value
                 };
             }
-            
+
             if (typeof content === 'string') {
                 content = {
                     text: content
                 };
             }
-            
+
             if (content && content.stickers) {
                 return await originalSendMessage(jid, content, options);
             }
-            
+
             const { server } = baileysJidDecode(jid);
             const isChannel = server === 'newsletter';
-            
+
             let newsletterMetadata = null;
             if (isChannel) {
                 newsletterMetadata = await getNewsletterMetadata(jid);
             }
-            
+
             const contextInfo = {
                 isForwarded: true,
                 forwardingScore: 1,
@@ -225,14 +225,14 @@ export function makeWASocket(connectionOptions, options = {}) {
                     serverMessageId: newsletterMetadata.msgId || '-1'
                 } : undefined
             };
-            
+
             content.contextInfo = {
                 ...(content.contextInfo || {}),
                 ...contextInfo
             };
-            
+
             let mediaHandle;
-            
+
             const fullMsg = await generateWAMessage(jid, content, {
                 userJid,
                 getProfilePicUrl: conn.profilePictureUrl,
@@ -249,13 +249,13 @@ export function makeWASocket(connectionOptions, options = {}) {
                 messageId: generateMessageIDV2(conn.user?.id),
                 ...options
             });
-            
+
             const isEventMsg = 'event' in content && !!content.event;
             const isDeleteMsg = 'delete' in content && !!content.delete;
             const isEditMsg = 'edit' in content && !!content.edit;
             const isPinMsg = 'pin' in content && !!content.pin;
             const isPollMsg = 'poll' in content && !!content.poll;
-            
+
             const isAiMsg = 'ai' in content && !!content.ai;
             const isViewOnceMsg = 'viewOnce' in content && !!content.viewOnce;
             const isBtsMsg = content && (
@@ -267,10 +267,10 @@ export function makeWASocket(connectionOptions, options = {}) {
                 'productMessage' in content ||
                 'orderMessage' in content
             );
-            
+
             const additionalAttributes = {};
             const additionalNodes = [...(options.additionalNodes || [])];
-            
+
             if (isDeleteMsg) {
                 if (content.delete?.remoteJid?.endsWith('@g.us') && !content.delete?.fromMe) {
                     additionalAttributes.edit = '8';
@@ -296,7 +296,7 @@ export function makeWASocket(connectionOptions, options = {}) {
                     }
                 });
             }
-            
+
             if (isViewOnceMsg && !isDeleteMsg && !isEditMsg && !isPinMsg) {
                 additionalAttributes.view_once = 'true';
             } else if (isAiMsg) {
@@ -329,7 +329,7 @@ export function makeWASocket(connectionOptions, options = {}) {
                     });
                 }
             }
-            
+
             if (mediaHandle) {
                 additionalAttributes['media_id'] = mediaHandle;
             }
@@ -342,7 +342,7 @@ export function makeWASocket(connectionOptions, options = {}) {
                 statusJidList: options.statusJidList,
                 additionalNodes
             });
-            
+
             if (connectionOptions.emitOwnEvents !== false) {
                 process.nextTick(async () => {
                     try {
@@ -358,7 +358,7 @@ export function makeWASocket(connectionOptions, options = {}) {
                     } catch (err) {}
                 });
             }
-            
+
             return fullMsg;
         },
         enumerable: true,
@@ -576,7 +576,7 @@ END:VCARD
                     buttonText: button.buttonText,
                     sections
                 }
-                conn.sendMessage(jid, listMessage, {
+                return await conn.sendMessage(jid, listMessage, {
                     quoted,
                     ephemeralExpiration: fsizedoc,
                     contextInfo: {
@@ -610,7 +610,7 @@ END:VCARD
                         }
                     }
                 }
-                await conn.relayMessage(jid, { viewOnceMessage: { message } }, {})
+                return await conn.relayMessage(jid, { viewOnceMessage: { message } }, {})
             }
         },
         sendContactArray: {
@@ -742,9 +742,9 @@ END:VCARD`.trim()
                 if (Buffer.isBuffer(text)) {
                     return conn.sendFile(jid, text, 'file', '', quoted, false, options)
                 }
-                
+
                 let mentionedJid = await conn.parseMention(text);
-                
+
                 const contextInfo = {
                     mentionedJid: mentionedJid,
                     isForwarded: true,
@@ -2015,31 +2015,31 @@ END:VCARD`.trim()
             value(jid = '', withoutContact = false) {
                 try {
                     if (!jid || typeof jid !== "string" || jid.includes("No SenderKeyRecord")) return "";
-                    
+
                     jid = conn.decodeJid(jid);
                     const jidClean = jid.replace('@s.whatsapp.net', '').replace('@lid', '').replace('lid_', '');
-                    
+
                     if (global.lastMessages && global.lastMessages.length > 0) {
                         const lastMsg = global.lastMessages.find(msg => msg.sender === jid);
                         if (lastMsg && lastMsg.senderName && lastMsg.senderName !== jidClean && !lastMsg.senderName.match(/^\d+$/)) {
                             return lastMsg.senderName;
                         }
                     }
-                    
+
                     if (global.db && global.db.data && global.db.data.users) {
                         const userDb = global.db.data.users[jid] || global.db.data.users[jidClean];
                         if (userDb && userDb.name && userDb.name !== jidClean && !userDb.name.match(/^\d+$/)) {
                             return userDb.name;
                         }
                     }
-                    
+
                     if (conn.chats && conn.chats[jid] && conn.chats[jid].name) {
                         const name = conn.chats[jid].name;
                         if (name && !name.match(/^\d+$/)) {
                             return name;
                         }
                     }
-                    
+
                     if (jid.endsWith('@g.us')) {
                         let v = conn.chats[jid] || {};
                         if (v.name || v.subject) {
@@ -2058,15 +2058,15 @@ END:VCARD`.trim()
 
                     let v = jid === '0@s.whatsapp.net' ? { jid: jid, vname: 'WhatsApp' } : 
                            areJidsSameUser(jid, conn.user.id) ? conn.user : conn.chats[jid] || {};
-                    
+
                     let name = v.name || v.subject || v.vname || v.notify || v.verifiedName;
-                    
+
                     if (name && name !== jidClean && !name.match(/^\d+$/)) {
                         return name;
                     }
-                    
+
                     return jidClean;
-                    
+
                 } catch (error) {
                     console.error('getName error:', error);
                     return jid?.split('@')[0] || '';
@@ -2288,13 +2288,13 @@ END:VCARD`.trim()
 
 export async function smsg(conn, m, hasParent) {
     if (!m) return m
-    
+
     let newM = JSON.parse(JSON.stringify(m))
-    
+
     let finalM = proto.WebMessageInfo.fromObject(newM)
     finalM.conn = conn
     finalM._chat = newM.chat || newM.key?.remoteJid || ''
-    
+
     Object.defineProperty(finalM, 'chat', {
         get() {
             return this._chat || this.key?.remoteJid || ''
@@ -2302,7 +2302,7 @@ export async function smsg(conn, m, hasParent) {
         enumerable: true,
         configurable: true
     })
-    
+
     return finalM
 }
 
@@ -2670,7 +2670,7 @@ export function serialize() {
         const chat = this.chat;
         const groupData = this.conn.chats[chat];
         if (!groupData?.metadata?.participants) return false;
-        
+
         const participants = groupData.metadata.participants;
         const sender = this.sender || '';
         const senderNum = sender.replace(/[^0-9]/g, '');
@@ -2678,7 +2678,7 @@ export function serialize() {
         return participants.some(p => {
             const pId = p.id || '';
             const pPhone = (p.phoneNumber || '').replace(/[^0-9]/g, '');
-            
+
             return (p.admin === 'admin' || p.admin === 'superadmin') && 
                    (p.id === sender || pPhone === senderNum);
         });
@@ -2692,14 +2692,14 @@ isBotAdmin: {
         const chat = this.chat;
         const groupData = this.conn.chats[chat];
         if (!groupData?.metadata?.participants) return false;
-        
+
         const participants = groupData.metadata.participants;
         const lid = this.conn.user.lid || '';
         const botNum = (this.conn.user.jid || '').replace(/[^0-9]/g, '');
 
         return participants.some(p => {
             const pPhone = (p.phoneNumber || '').replace(/[^0-9]/g, '');
-            
+
             return (p.admin === 'admin' || p.admin === 'superadmin') && 
                    (p.id === lid || p.id === lid.replace(/:\d+@/, '@') || pPhone === botNum);
         });
