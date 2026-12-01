@@ -838,23 +838,9 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
-    // ✦ إصلاح 405 فقط - بدون لمس باقي الأسباب ✦
-    if (statusCode === 405 || errorMessage.includes('405') || errorMessage.includes('Connection Failure')) {
-      console.log(chalk.yellow('⚠️ [405] نسخة واتساب مرفوضة - جاري جلب نسخة جديدة وإعادة الاتصال...'))
-      if (isShuttingDown) return
-      if (reconnectTimer) return
-      if (currentSock === global.conn) currentSock = null
-      reconnectTimer = setTimeout(async () => {
-        reconnectTimer = null
-        if (isShuttingDown) return
-        console.log(chalk.cyan('🔄 Restarting with fresh Baileys version...'))
-        await startBot().catch(console.error)
-      }, 5000)
-      return
-    }
-
     // ============================================================
-    // ✦ التعديل الجديد: اذا سجل خروج -> امسح الجلسة واطلب كود جديد
+    // ✦ أولاً: تسجيل خروج - له الأولوية على 405
+    // أي 401 لازم يمسح الجلسة ويطلب كود جديد، حتى لو رسالته Connection Failure
     // ============================================================
     if (
       statusCode === DisconnectReason.loggedOut ||
@@ -871,29 +857,43 @@ async function connectionUpdate(update) {
       if (isShuttingDown) return
       if (reconnectTimer) return
 
-      // امسح الجلسة الميتة من كل المسارات عشان ما ترجع من الكاش / النسخة الاحتياطية
       try {
         if (currentAuthStore?.flush) await currentAuthStore.flush()
       } catch {}
       try { fs.rmSync(sessionDir, { recursive: true, force: true }) } catch {}
       try { fs.rmSync(global.rutaBot, { recursive: true, force: true }) } catch {}
       try { fs.rmSync(backupFile, { force: true }) } catch {}
-      // اعد انشاء المجلد فاضي عشان startBot يشتغل صح
       try { fs.mkdirSync(sessionDir, { recursive: true }) } catch {}
 
-      // صفر الحالة القديمة
       if (currentSock === global.conn) currentSock = null
       if (global.sock === global.conn) global.sock = null
       currentAuthStore = null
       authRejected = false
 
-      // اطلب كود جديد بعد 3 ثواني
       reconnectTimer = setTimeout(async () => {
         reconnectTimer = null
         if (isShuttingDown) return
         console.log(chalk.cyan('🔄 Session cleared - requesting new PAIRING CODE...'))
         await startBot().catch(console.error)
       }, 3000)
+      return
+    }
+
+    // ============================================================
+    // ✦ ثانياً: إصلاح 405 فقط - بدون كلمة Connection Failure
+    // عشان ما يخطف الـ 401 مرة ثانية
+    // ============================================================
+    if (statusCode === 405 || errorMessage.includes('405')) {
+      console.log(chalk.yellow('⚠️ [405] نسخة واتساب مرفوضة - جاري جلب نسخة جديدة وإعادة الاتصال...'))
+      if (isShuttingDown) return
+      if (reconnectTimer) return
+      if (currentSock === global.conn) currentSock = null
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null
+        if (isShuttingDown) return
+        console.log(chalk.cyan('🔄 Restarting with fresh Baileys version...'))
+        await startBot().catch(console.error)
+      }, 5000)
       return
     }
 
