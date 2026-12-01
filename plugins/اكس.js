@@ -3,6 +3,21 @@ let games = {}
 let points = {}
 
 let DECOR = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
+let GAME_IMG = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_xhgy29.jpg'
+let _imgCache = null
+
+// ✦ نحمل الصورة مرة وحدة كـ Buffer عشان تطلع مباشرة بدون تحميل
+async function getGameImage() {
+  try {
+    if (_imgCache) return _imgCache
+    let res = await fetch(GAME_IMG)
+    let buf = Buffer.from(await res.arrayBuffer())
+    _imgCache = buf
+    return buf
+  } catch {
+    return { url: GAME_IMG }
+  }
+}
 
 let winnerWords = [
   `🔥 أسطورة! لعبك نار`,
@@ -23,7 +38,6 @@ let addPoints = (id, n) => {
   return points[num]
 }
 
-// اللوحة الجديدة: الرقم داخل الخانة الفاضية، ما في قايمة طويلة
 let render = (b) => {
   let c = b.map((v, i) => v === 'X' ? '❌' : v === 'O' ? '⭕' : `${i+1}️⃣`)
   return `${c[0]} ${c[1]} ${c[2]}\n${c[3]} ${c[4]} ${c[5]}\n${c[6]} ${c[7]} ${c[8]}`
@@ -63,8 +77,10 @@ let handler = async (m, { conn, usedPrefix }) => {
     status: 'waiting'
   }
 
+  let img = await getGameImage()
   await conn.sendMessage(chat, {
-    text: `${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\nيا @${mentioned.split('@')[0]} اكتب *قبول*`,
+    image: img,
+    caption: `${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\n\nيا @${mentioned.split('@')[0]} اكتب *قبول*`,
     mentions: [sender, mentioned]
   })
 }
@@ -80,12 +96,13 @@ handler.before = async (m, { conn }) => {
   let text = m.text.trim().toLowerCase()
   let sender = m.sender
 
-  // --- القبول ---
   if (game.status === 'waiting') {
     if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
+      let img = await getGameImage()
       return conn.sendMessage(chat, {
-        text: `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌`,
+        image: img,
+        caption: `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌\n\nاكتب رقم الخانة 1-9`,
         mentions: [game.playerX, game.playerO]
       })
     }
@@ -96,7 +113,6 @@ handler.before = async (m, { conn }) => {
     return
   }
 
-  // --- اللعب ---
   if (game.status === 'playing') {
     if (!same(sender, game.playerX) && !same(sender, game.playerO)) return
     if (!same(sender, game.turn)) return
@@ -125,7 +141,12 @@ handler.before = async (m, { conn }) => {
         msg = `${DECOR}\n🏆 الفائز: @${winner.split('@')[0]}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: @${loser.split('@')[0]}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
       }
       delete games[chat]
-      return conn.sendMessage(chat, { text: msg, mentions: [game.playerX, game.playerO] })
+      let img = await getGameImage()
+      return conn.sendMessage(chat, {
+        image: img,
+        caption: msg,
+        mentions: [game.playerX, game.playerO]
+      })
     }
 
     game.turn = isX ? game.playerO : game.playerX
