@@ -1,5 +1,8 @@
 // plugins/نسخ.js
-import { proto, generateWAMessageFromContent } from "baileys"
+import {
+  proto,
+  generateWAMessageFromContent
+} from '@whiskeysockets/baileys'
 
 let handler = async (m, { conn, text }) => {
   let q = m.quoted || null
