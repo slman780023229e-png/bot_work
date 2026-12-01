@@ -444,6 +444,7 @@ let connectionOpen = false
 let authRejected = false
 let currentAuthStore = null
 let printingNoConn = false
+let relinkAfterLogoutStarted = false
 
 const RECONNECT_DELAY = 3000
 
@@ -562,6 +563,29 @@ const backupCreds = async () => {
     fs.unlinkSync(join(respaldoDir, oldest))
     console.log(`[🗑️] Old backup removed: ${oldest}`)
   }
+}
+
+// عند تسجيل الخروج الصريح فقط: نحفظ مجلد المصادقة كاملاً ثم نبدأ مجلداً جديداً.
+// لا نستخدم هذا الإجراء مع انقطاع الشبكة أو connectionReplaced أو أخطاء 405.
+async function archiveLoggedOutSession() {
+  try {
+    if (currentAuthStore?.flush) await currentAuthStore.flush()
+  } catch (error) {
+    console.warn(chalk.yellow('⚠️ تعذر تفريغ بعض بيانات الجلسة قبل الأرشفة:'), error?.message || error)
+  }
+
+  fs.mkdirSync(respaldoDir, { recursive: true })
+  const archiveRoot = path.join(respaldoDir, 'LoggedOutSessions')
+  fs.mkdirSync(archiveRoot, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const archivePath = path.join(archiveRoot, `session-${stamp}`)
+
+  if (fs.existsSync(sessionDir)) {
+    // rename يحفظ كل ملفات creds/keys معاً، ولا يترك نسخة جزئية.
+    fs.renameSync(sessionDir, archivePath)
+  }
+  fs.mkdirSync(sessionDir, { recursive: true })
+  console.log(chalk.green(`🗃️ تم حفظ الجلسة التي سجلت خروجاً منها في: ${archivePath}`))
 }
 
 const restoreCreds = async () => {
@@ -795,7 +819,7 @@ async function connectionUpdate(update) {
   if (connection === 'close' && !existsSync(path.join(sessionDir, 'creds.json'))) {
     if (!printingNoConn) {
       printingNoConn = true
-      await logCritical(chalk.bold.redBright('⚠️ لا توجد بيانات creds.json في مجلد ملف_الاتصال. لم يتم حذف أي جلسة؛ تحقق من استعادة ملفات الاتصال قبل إعادة الربط.'))
+      await logCritical(chalk.bold.redBright('⚠️ NO CONNECTION, DELETE PrototypeSession FOLDER AND SCAN QR CODE ⚠️'))
       setTimeout(() => {
         printingNoConn = false
       }, 1500)
@@ -809,6 +833,7 @@ async function connectionUpdate(update) {
   if (connection === 'open') {
     connectionOpen = true
     authRejected = false
+    relinkAfterLogoutStarted = false
     console.log(chalk.green.bold('\n╭──────────────────────────────╮'))
     console.log(chalk.green.bold('│   🟢 ARTHUR BOT IS ONLINE     │'))
     console.log(chalk.green.bold('╰──────────────────────────────╯\n'))
@@ -867,50 +892,67 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
-    // 405 يعني رفض نسخة WhatsApp Web. لا تعتبر رسالة Connection Failure العامة
-    // دليلاً على 405؛ قد تكون الاستجابة 401 (رفض مصادقة) ويجب التعامل معها أدناه.
-    if (statusCode === 405 || /\\b405\\b/.test(errorMessage)) {
-      console.log(chalk.yellow('⚠️ [405] نسخة WhatsApp Web مرفوضة - ستتم إعادة المحاولة دون حذف بيانات الجلسة...'))
-      if (isShuttingDown) return
-      if (reconnectTimer) return
+    // loggedOut (401) هو الحالة الوحيدة التي تسمح بإنشاء ربط جديد.
+    // في Baileys 7.0.0-rc14 قيمة DisconnectReason.loggedOut هي 401.
+    const isExplicitLogout =
+      statusCode === DisconnectReason.loggedOut ||
+      reason === DisconnectReason.loggedOut
+
+    if (isExplicitLogout) {
+      connectionOpen = false
+      authRejected = true
+      if (relinkAfterLogoutStarted) {
+        console.log(chalk.yellow('⏸️ إجراء إعادة الربط لهذا الخروج بدأ بالفعل؛ تجاهل الحدث المكرر.'))
+        return
+      }
+      relinkAfterLogoutStarted = true
+      console.log(chalk.red.bold('🚪 تم اكتشاف تسجيل خروج الجلسة من واتساب (loggedOut / 401).'))
+      console.log(chalk.yellow('🛡️ سيتم أرشفة الجلسة القديمة كاملة ثم طلب ربط جديد مرة واحدة.'))
+
+      try {
+        await archiveLoggedOutSession()
+      } catch (archiveError) {
+        console.error(chalk.red('❌ تعذر حفظ الجلسة القديمة؛ لن نمسحها ولن نبدأ ربطاً جديداً:'), archiveError?.message || archiveError)
+        authRejected = true
+        return
+      }
+
+      if (currentSock === global.conn) currentSock = null
+      if (global.sock === global.conn) global.sock = null
+      currentAuthStore = null
+      authRejected = false
+
+      if (!isShuttingDown && !reconnectTimer) {
+        reconnectTimer = setTimeout(async () => {
+          reconnectTimer = null
+          if (isShuttingDown) return
+          console.log(chalk.cyan('🔐 بدء جلسة جديدة لطلب كود ربط بعد تسجيل الخروج فقط...'))
+          await startBot().catch((error) => console.error(chalk.red('❌ Pairing restart failed:'), error))
+        }, 2500)
+      }
+      return
+    }
+
+    // Connection Failure ليست دليلاً على 405؛ افحص كود الحالة الفعلي فقط.
+    if (statusCode === 405 || errorMessage.includes('405')) {
+      console.log(chalk.yellow('⚠️ [405] رفض مؤقت/نسخة واتساب؛ إعادة المحاولة دون لمس ملفات الجلسة...'))
+      if (isShuttingDown || reconnectTimer) return
       if (currentSock === global.conn) currentSock = null
       reconnectTimer = setTimeout(async () => {
         reconnectTimer = null
         if (isShuttingDown) return
-        console.log(chalk.cyan('🔄 Restarting with fresh Baileys version...'))
         await startBot().catch(console.error)
       }, 5000)
       return
     }
 
-    if (
-      statusCode === DisconnectReason.loggedOut ||
-      statusCode === 401 ||
-      reason === DisconnectReason.loggedOut ||
-      reason === DisconnectReason.badSession ||
-      reason === DisconnectReason.connectionReplaced
-    ) {
-      connectionOpen = false
-      authRejected = true
-      console.log(chalk.red.bold(`🚫 WhatsApp رفض بيانات المصادقة أو استبدل الجلسة (status=${statusCode ?? reason ?? 'unknown'}).`))
-      console.log(chalk.yellow('🛡️ لم يتم حذف أو استبدال أي ملف جلسة. أوقفنا إعادة المحاولة التلقائية حتى لا ندخل في حلقة ربط متكررة.'))
-      // A logged-out/401 session cannot be repaired by reconnecting in a loop.
-      // Preserve the credentials for inspection/backup and wait for an explicit restart.
-      try {
-        if (currentAuthStore?.flush) await currentAuthStore.flush()
-      } catch (saveError) {
-        console.error(chalk.red('❌ Could not flush preserved auth state:'), saveError?.message || saveError)
-      }
-      return
-    }
-
     if (reason === DisconnectReason.connectionClosed || reason === DisconnectReason.connectionLost) {
-      console.log(chalk.bold.magentaBright('Connection lost/closed, restoring backup...'))
-      await restoreCreds()
+      // لا تسترجع creds.json قديماً عند انقطاع الشبكة؛ اترك مفاتيح الجلسة الحالية كما هي.
+      console.log(chalk.bold.magentaBright('انقطع الاتصال مؤقتاً؛ سيتم الحفاظ على الجلسة الحالية وإعادة الاتصال.'))
     } else if (reason === DisconnectReason.badSession) {
-      console.log(chalk.bold.cyanBright('Bad session, restarting...'))
+      console.log(chalk.bold.yellowBright('⚠️ Bad session من Baileys؛ لم يتم اعتبارها تسجيل خروج ولم يتم حذف بيانات الربط.'))
     } else if (reason === DisconnectReason.connectionReplaced) {
-      console.log(chalk.bold.yellowBright('Connection replaced'))
+      console.log(chalk.bold.yellowBright('⚠️ تم استبدال الاتصال؛ لن يتم حذف الجلسة أو طلب ربط جديد.'))
     } else if (reason === DisconnectReason.restartRequired) {
       console.log(chalk.bold.cyanBright('Restart required'))
     } else if (reason === DisconnectReason.timedOut) {
@@ -1088,7 +1130,11 @@ async function startBot() {
 
     let opcion
     if (methodCodeQR) opcion = '1'
-    if (!methodCodeQR && !methodCode && !state.creds.registered && !existsSync(`./${global.authFile}/creds.json`)) {
+    if (!state.creds.registered && !methodCodeQR && !methodCode && !process.env.PAIRING_NUMBER && !process.stdin.isTTY) {
+      console.error(chalk.red('❌ الجلسة تحتاج ربطاً جديداً بعد تسجيل الخروج، لكن لا يوجد رقم اقتران مضبوط. أضف PAIRING_NUMBER (مع مفتاح الدولة) إلى متغيرات/أسرار التشغيل ثم أعد Workflow.'))
+      return
+    }
+    if (!methodCodeQR && !methodCode && !state.creds.registered && !process.env.PAIRING_NUMBER) {
       do {
         const lineM = '⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ 》'
         opcion = await question(
