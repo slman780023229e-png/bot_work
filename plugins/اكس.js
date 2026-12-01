@@ -1,23 +1,11 @@
-// لعبة اكس او - XO - نسخة قصيرة ونظيفة
+// لعبة اكس او - XO - منشن + أزرار
+import { ButtonV2 } from '../core/NIXCODE.js'
+
 let games = {}
 let points = {}
 
 let DECOR = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let GAME_IMG = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_xhgy29.jpg'
-let _imgCache = null
-
-// ✦ نحمل الصورة مرة وحدة كـ Buffer عشان تطلع مباشرة بدون تحميل
-async function getGameImage() {
-  try {
-    if (_imgCache) return _imgCache
-    let res = await fetch(GAME_IMG)
-    let buf = Buffer.from(await res.arrayBuffer())
-    _imgCache = buf
-    return buf
-  } catch {
-    return { url: GAME_IMG }
-  }
-}
 
 let winnerWords = [
   `🔥 أسطورة! لعبك نار`,
@@ -60,6 +48,28 @@ let same = (a, b) => {
   return na && nb && na === nb
 }
 
+// ✦ هذي الدالة هي اللي تزبط المنشن مع ButtonV2
+async function sendGame(conn, chat, body, mentions = []) {
+  let btn = new ButtonV2(conn)
+    .setBody(body)
+    .setFooter(global.watermark || '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧')
+    .setThumbnail(GAME_IMG)
+
+  // لو ButtonV2 يدعم setMentions نستخدمها
+  if (typeof btn.setMentions === 'function') btn.setMentions(mentions)
+  if (typeof btn.setMention === 'function') btn.setMention(mentions)
+
+  // نمرر المنشن بأكثر من طريقة عشان يشتغل أكيد
+  try {
+    await btn.send(chat, { mentions })
+  } catch {
+    await btn.send(chat)
+    // fallback: رسالة عادية بالمنشن لو ButtonV2 ما قبل المنشن
+    await conn.sendMessage(chat, { text: body, mentions })
+  }
+  return true
+}
+
 let handler = async (m, { conn, usedPrefix }) => {
   let sender = m.sender
   let mentioned = m.mentionedJid?.[0]
@@ -77,12 +87,14 @@ let handler = async (m, { conn, usedPrefix }) => {
     status: 'waiting'
   }
 
-  let img = await getGameImage()
-  await conn.sendMessage(chat, {
-    image: img,
-    caption: `${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\n\nيا @${mentioned.split('@')[0]} اكتب *قبول*`,
-    mentions: [sender, mentioned]
-  })
+  // التحدي - بالمنشن الصح
+  await new ButtonV2(conn)
+    .setBody(`${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\n\nيا @${mentioned.split('@')[0]} اكتب *قبول*`)
+    .setFooter(global.watermark || '✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 ✧')
+    .setThumbnail(GAME_IMG)
+    .addButton('✅ قبول', 'قبول')
+    .addButton('❌ رفض', 'رفض')
+    .send(chat, { mentions: [sender, mentioned] })
 }
 handler.command = /^(اكس|xo)$/i
 handler.help = ['اكس']
@@ -99,12 +111,10 @@ handler.before = async (m, { conn }) => {
   if (game.status === 'waiting') {
     if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
-      let img = await getGameImage()
-      return conn.sendMessage(chat, {
-        image: img,
-        caption: `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌\n\nاكتب رقم الخانة 1-9`,
-        mentions: [game.playerX, game.playerO]
-      })
+      return sendGame(conn, chat,
+        `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌\n\nاكتب رقم الخانة 1-9 أو اضغط عليها`,
+        [game.playerX, game.playerO]
+      )
     }
     if (text === 'رفض' && same(sender, game.playerO)) {
       delete games[chat]
@@ -138,23 +148,20 @@ handler.before = async (m, { conn }) => {
         let lPoints = addPoints(loser, 5)
         let wWord = winnerWords[Math.floor(Math.random() * winnerWords.length)]
         let lWord = loserWords[Math.floor(Math.random() * loserWords.length)]
+        // ✦ هنا المنشن يطلع أزرق مو أرقام
         msg = `${DECOR}\n🏆 الفائز: @${winner.split('@')[0]}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: @${loser.split('@')[0]}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
       }
       delete games[chat]
-      let img = await getGameImage()
-      return conn.sendMessage(chat, {
-        image: img,
-        caption: msg,
-        mentions: [game.playerX, game.playerO]
-      })
+      return sendGame(conn, chat, msg, [game.playerX, game.playerO])
     }
 
     game.turn = isX ? game.playerO : game.playerX
     let turnSymbol = isX ? '⭕' : '❌'
-    return conn.sendMessage(chat, {
-      text: `${render(game.board)}\n\nدور @${game.turn.split('@')[0]} ${turnSymbol}`,
-      mentions: [game.playerX, game.playerO]
-    })
+    // ✦ الدور الحين منشن أزرق مو رقم
+    return sendGame(conn, chat,
+      `${render(game.board)}\n\nدور @${game.turn.split('@')[0]} ${turnSymbol}`,
+      [game.playerX, game.playerO]
+    )
   }
 }
 
