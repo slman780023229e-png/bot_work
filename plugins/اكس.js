@@ -70,7 +70,7 @@ let handler = async (m, { conn, usedPrefix }) => {
 }
 handler.command = /^(اكس|xo)$/i
 handler.help = ['اكس']
-
+handler.tags = ['game'];
 handler.before = async (m, { conn }) => {
   if (!m.text || m.isBaileys) return
   let chat = m.chat
