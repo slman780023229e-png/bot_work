@@ -1,11 +1,6 @@
-// لعبة اكس او - XO - النسخة النهائية
-import { ButtonV2 } from '../core/NIXCODE.js'
+// لعبة اكس او - XO - أزرار صغار جنب بعض بـ Button مو ButtonV2
+import { Button } from '../core/NIXCODE.js'
 import fetch from 'node-fetch'
-
-class MentionButton extends ButtonV2 {
-  constructor(conn) { super(conn); this._conn = conn }
-  async send(chat) { return await super.send(chat) }
-}
 
 // ============================================
 // ✦ الأسماء الفخمة
@@ -31,7 +26,7 @@ let games = {}
 let points = {}
 
 // ============================================
-// ✦ الإطارات - فوق وتحت نفس الشي
+// ✦ الإطار فوق وتحت نفس الشي
 // ============================================
 let TOP = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let BOTTOM = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
@@ -76,44 +71,40 @@ let same = (a, b) => {
 }
 
 // ============================================
-// ✦ أزرار 3 جنب بعض - صغار
+// ✦ هنا السر: Button + addReply = صغار جنب بعض
+// ✦ ButtonV2 + addButton = طوال فوق بعض
 // ============================================
-let getBoardRows = (board) => {
-  let rows = []
-  for (let r = 0; r < 3; r++) {
-    let row = []
-    for (let c = 0; c < 3; c++) {
-      let i = r * 3 + c
-      if (!board[i]) row.push([`${i + 1}`, `${i + 1}`])
-    }
-    if (row.length) rows.push(row)
-  }
-  return rows
-}
-
 async function sendGame(conn, chat, body, buttons = []) {
   let thumb = await getGameImage()
   let fullBody = frame(body)
   try {
-    let card = new MentionButton(conn).setBody(fullBody).setFooter('© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
-    if (thumb) card.setThumbnail(thumb)
+    let card = new Button(conn)
+      .setBody(fullBody)
+      .setFooter('© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
+      .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑')
+      .setSubtitle('XO GAME')
 
-    if (Array.isArray(buttons[0]?.[0])) {
-      // صفوف: [[1,2,3],[4,5,6],[7,8,9]]
-      for (let row of buttons) {
-        if (card.addButtonRow) card.addButtonRow(row.map(b => ({ text: b[0], id: b[1] })))
-        else if (card.addButtons) card.addButtons(row.map(b => ({ text: b[0], id: b[1] })))
-        else for (let b of row) card.addButton(b[0], b[1])
-      }
-    } else if (buttons.length) {
-      // سطر واحد: قبول / رفض
-      if (card.addButtonRow && buttons.length > 1) card.addButtonRow(buttons.map(b => ({ text: b[0], id: b[1] })))
-      else for (let b of buttons) card.addButton(b[0], b[1])
+    if (thumb) card.setImage(thumb)
+
+    // buttons = [['1','1'],['2','2']] -> كل واحد addReply
+    // هذول يطلعون صغار جنب بعض، مو طوال
+    for (let b of buttons) {
+      card.addReply(b[0], b[1])
     }
     return await card.send(chat)
   } catch (e) {
+    console.log('[XO] Button فشل:', e.message)
     return await conn.sendMessage(chat, { text: fullBody })
   }
+}
+
+// أزرار اللوحة: 1-9 الفاضية بس
+let getBoardButtons = (board) => {
+  let btns = []
+  for (let i = 0; i < 9; i++) {
+    if (!board[i]) btns.push([`${i + 1}`, `${i + 1}`])
+  }
+  return btns
 }
 
 function getSelectedId(m) {
@@ -126,12 +117,11 @@ function getSelectedId(m) {
   let pj = msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
   if (pj) { try { let p = typeof pj === 'string' ? JSON.parse(pj) : pj; if (p?.id) return String(p.id).trim() } catch {} }
   if (msg?.interactiveResponseMessage?.body?.text) return String(msg.interactiveResponseMessage.body.text).trim()
+  // ✦ quick_reply من Button يجي هنا
+  if (msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson) return ''
   return ''
 }
 
-// ============================================
-// ✦ بداية اللعبة
-// ============================================
 let handler = async (m, { conn, usedPrefix }) => {
   let sender = m.sender
   let chat = m.chat
@@ -154,9 +144,6 @@ handler.help = ['اكس']
 handler.tags = ['game']
 handler.command = /^(اكس|xo)$/i
 
-// ============================================
-// ✦ المستمع - all
-// ============================================
 handler.all = async (m, { conn }) => {
   if (m.isBaileys) return
   let chat = m.chat
@@ -170,7 +157,7 @@ handler.all = async (m, { conn }) => {
       game.status = 'playing'
       return sendGame(conn, chat,
         `⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور ${game.nameX} ❌\n\nاضغط رقم الخانة أو اكتبه`,
-        getBoardRows(game.board)
+        getBoardButtons(game.board)
       )
     }
     if (text === 'رفض' && same(sender, game.playerO)) {
@@ -213,7 +200,7 @@ handler.all = async (m, { conn }) => {
     let nameTurn = game.turn === game.playerX ? game.nameX : game.nameO
     return sendGame(conn, chat,
       `${render(game.board)}\n\nدور ${nameTurn} ${turnSymbol}\n\nاضغط رقم الخانة أو اكتبه`,
-      getBoardRows(game.board)
+      getBoardButtons(game.board)
     )
   }
 }
