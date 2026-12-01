@@ -11,12 +11,12 @@ permissions:
 
 concurrency:
   group: arthur-whatsapp-bot
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-and-run:
     runs-on: ubuntu-latest
-    timeout-minutes: 270
+    timeout-minutes: 230
 
     steps:
 
@@ -31,7 +31,7 @@ jobs:
           persist-credentials: true
 
       # ==========================================
-      # 2. استعادة جلسة واتساب
+      # 2. استعادة جلسة واتساب - زي ما هي، ما لمستها
       # ==========================================
       - name: استعادة جلسة واتساب
         uses: actions/cache/restore@v4
@@ -52,7 +52,7 @@ jobs:
           node-version: '24'
 
       # ==========================================
-      # 4. تثبيت المكتبات - مضمون 100%
+      # 4. تثبيت المكتبات - زي ما هي، ما لمستها
       # ==========================================
       - name: تثبيت مكتبات المشروع
         shell: bash
@@ -246,7 +246,7 @@ jobs:
           done
 
       # ==========================================
-      # 7. حفظ جلسة واتساب في Cache
+      # 7. حفظ جلسة واتساب في Cache - زي ما هي، ما لمستها
       # ==========================================
       - name: حفظ جلسة واتساب
         if: always()
