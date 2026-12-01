@@ -1,69 +1,85 @@
-// لعبة اكس او - XO - مزبوطة: اسمين + قبول يستجيب
+// ============================================
+// المكان 1: الكلاس المزبوط - يصلح المنشن
+// ============================================
 import { ButtonV2 } from '../core/NIXCODE.js'
 import fetch from 'node-fetch'
 
+class MentionButton extends ButtonV2 {
+  constructor(conn, mentions = []) {
+    super(conn)
+    this._mentions = mentions
+    this._conn = conn
+  }
+
+  // نمرر المنشن مع الكلاس نفسه
+  setMentions(mentions) {
+    this._mentions = mentions
+    return this
+  }
+
+  async send(chat) {
+    let conn = this._conn
+    let mentions = this._mentions || []
+    let origRelay = conn.relayMessage?.bind(conn)
+    let origSend = conn.sendMessage?.bind(conn)
+
+    let inject = (content) => {
+      try {
+        let msg = content?.message || content
+        if (!msg || typeof msg !== 'object') return
+        // هذا هو مكان المنشن الصح في رسائل ButtonV2
+        msg.messageContextInfo = msg.messageContextInfo || {}
+        msg.messageContextInfo.mentionedJid = [...new Set([...(msg.messageContextInfo.mentionedJid || []), ...mentions])]
+        let all = [msg.interactiveMessage, msg.viewOnceMessage?.message?.interactiveMessage, msg.extendedTextMessage]
+        for (let t of all) {
+          if (t && typeof t === 'object') {
+            t.contextInfo = t.contextInfo || {}
+            t.contextInfo.mentionedJid = [...new Set([...(t.contextInfo.mentionedJid || []), ...mentions])]
+          }
+        }
+      } catch {}
+    }
+
+    if (origRelay) {
+      conn.relayMessage = async (jid, content, opts) => {
+        inject(content)
+        return origRelay(jid, content, opts)
+      }
+    }
+    if (origSend) {
+      conn.sendMessage = async (jid, content, opts) => {
+        inject(content)
+        return origSend(jid, content, { ...(opts || {}), mentions })
+      }
+    }
+
+    try {
+      // نرسل بالطريقة الأصلية حق ButtonV2
+      return await super.send(chat)
+    } finally {
+      if (origRelay) conn.relayMessage = origRelay
+      if (origSend) conn.sendMessage = origSend
+    }
+  }
+}
+
+// ============================================
+// المكان 2: اللعبة - رسالة + منشن بس
+// ============================================
 let games = {}
 let points = {}
 
 let DECOR = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let GAME_IMG = 'https://cdn.jsdelivr.net/gh/slman780023229e-png/arthur@main/bot/arthur_xhgy29.jpg'
-let _imgBuf = null
+let _imgCache = null
 
-async function getThumb() {
-  if (_imgBuf) return _imgBuf
+async function getGameImage() {
   try {
-    let res = await fetch(GAME_IMG, { headers: { 'User-Agent': 'Mozilla/5.0' } })
-    _imgBuf = Buffer.from(await res.arrayBuffer())
-    return _imgBuf
+    if (_imgCache) return _imgCache
+    let res = await fetch(GAME_IMG)
+    _imgCache = Buffer.from(await res.arrayBuffer())
+    return _imgCache
   } catch { return GAME_IMG }
-}
-
-// ✦ زي اوامر: نجيب الزر المضغوط من interactiveResponseMessage مو من m.text
-function getSelectedId(m) {
-  let msg = m?.message
-  if (!msg) return ''
-  // فك التغليف زي اوامر
-  msg = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg
-  let row = msg?.listResponseMessage?.singleSelectReply?.selectedRowId
-  if (row) return String(row).trim()
-  let btn = msg?.buttonsResponseMessage?.selectedButtonId || msg?.templateButtonReplyMessage?.selectedId
-  if (btn) return String(btn).trim()
-  let paramsJson = msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
-  if (paramsJson) {
-    try {
-      let p = typeof paramsJson === 'string' ? JSON.parse(paramsJson) : paramsJson
-      if (p?.id) return String(p.id).trim()
-    } catch {}
-  }
-  let body = msg?.interactiveResponseMessage?.body?.text
-  if (body) return String(body).trim()
-  return ''
-}
-
-// ✦ نجيب اسم أي شخص صح، مو اسم المرسل بس
-async function getName(conn, m, jid) {
-  const clean = (v = '') => String(v).replace(/@+/g, '').trim()
-  // 1. من قاعدة البيانات
-  let dbName = clean(global?.db?.data?.users?.[jid]?.name)
-  if (dbName) return dbName
-  // 2. لو هو المرسل، pushName يزبط
-  if (jid === m?.sender) {
-    let n = clean(m?.pushName || m?.notify)
-    if (n) return n
-  }
-  // 3. من القروب - هذي اللي تجيب اسم الثاني صح
-  try {
-    const meta = await conn.groupMetadata(m.chat)
-    const p = (meta?.participants || []).find(x => x.id === jid || x.jid === jid || x.lid === jid)
-    if (p?.notify) return clean(p.notify)
-    if (p?.name) return clean(p.name)
-  } catch {}
-  // 4. من واتساب نفسه
-  try {
-    const n = clean(await conn.getName(jid))
-    if (n && !/^\d+$/.test(n)) return n
-  } catch {}
-  return String(jid).split('@')[0]
 }
 
 let winnerWords = [`🔥 أسطورة! لعبك نار`,`👑 ملك اللعبة! ذكائك مو طبيعي`,`💎 فنان! كل حركة مدروسة`,`⚡ وحش! سحقت خصمك`,`🌟 بطل! تستاهل الفوز`]
@@ -94,12 +110,34 @@ let same = (a, b) => {
   return na && nb && na === nb
 }
 
-async function sendGame(conn, chat, body, buttons = []) {
-  let thumb = await getThumb()
-  let card = new ButtonV2(conn).setBody(body).setFooter(global.watermark || '© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
+// ✦ هنا بس نرسل رسالة + منشن، والكلاس هو اللي يزبط ButtonV2 من ورا
+async function sendGame(conn, chat, body, mentions = [], buttons = []) {
+  let thumb = await getGameImage()
+  let card = new MentionButton(conn, mentions)
+    .setBody(body)
+    .setFooter(global.watermark || '© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
   if (thumb) card.setThumbnail(thumb)
   for (let b of buttons) card.addButton(b[0], b[1])
   return await card.send(chat)
+}
+
+// ✦ عشان قبول يشتغل مع زر ButtonV2 + كتابة
+function getSelectedId(m) {
+  let msg = m?.message
+  if (!msg) return ''
+  msg = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg
+  if (msg?.listResponseMessage?.singleSelectReply?.selectedRowId) return String(msg.listResponseMessage.singleSelectReply.selectedRowId).trim()
+  if (msg?.buttonsResponseMessage?.selectedButtonId) return String(msg.buttonsResponseMessage.selectedButtonId).trim()
+  if (msg?.templateButtonReplyMessage?.selectedId) return String(msg.templateButtonReplyMessage.selectedId).trim()
+  let pj = msg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
+  if (pj) {
+    try {
+      let p = typeof pj === 'string' ? JSON.parse(pj) : pj
+      if (p?.id) return String(p.id).trim()
+    } catch {}
+  }
+  if (msg?.interactiveResponseMessage?.body?.text) return String(msg.interactiveResponseMessage.body.text).trim()
+  return ''
 }
 
 let handler = async (m, { conn, usedPrefix }) => {
@@ -110,21 +148,11 @@ let handler = async (m, { conn, usedPrefix }) => {
   if (!mentioned) return m.reply(`❌ منشن الشخص\nمثال: ${usedPrefix}اكس @الشخص`)
   if (same(mentioned, sender)) return m.reply('❌ ما تقدر تلعب مع نفسك 😂')
 
-  // ✦ نخزن الاسمين من البداية عشان ما يتلخبطون بعدين
-  let nameX = await getName(conn, m, sender)
-  let nameO = await getName(conn, m, mentioned)
-
-  games[chat] = {
-    playerX: sender,
-    playerO: mentioned,
-    nameX, nameO,
-    board: ['','','','','','','','',''],
-    turn: sender,
-    status: 'waiting'
-  }
+  games[chat] = { playerX: sender, playerO: mentioned, board: ['','','','','','','','',''], turn: sender, status: 'waiting' }
 
   await sendGame(conn, chat,
-    `${DECOR}\n🎮 تحدي اكس او\n${nameX} ❌ 🆚 ⭕ ${nameO}\n\nيا ${nameO} اكتب *قبول* أو اضغط الزر`,
+    `${DECOR}\n🎮 تحدي اكس او\n@${sender.split('@')[0]} ❌ 🆚 ⭕ @${mentioned.split('@')[0]}\n\nيا @${mentioned.split('@')[0]} اكتب *قبول* أو اضغط الزر`,
+    [sender, mentioned],
     [['✅ قبول', 'قبول'], ['❌ رفض', 'رفض']]
   )
 }
@@ -137,15 +165,13 @@ handler.before = async (m, { conn }) => {
   let game = games[chat]
   if (!game) return
 
-  // ✦ نقرا الزر + النص مع بعض، عشان قبول يشتغل بالطريقتين
-  let selected = getSelectedId(m)
-  let text = (selected || m.text || '').trim().toLowerCase()
+  let text = (getSelectedId(m) || m.text || '').trim().toLowerCase()
   let sender = m.sender
 
   if (game.status === 'waiting') {
     if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
-      return sendGame(conn, chat, `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور ${game.nameX} ❌\n\nاكتب رقم الخانة 1-9`)
+      return sendGame(conn, chat, `${DECOR}\n⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور @${game.playerX.split('@')[0]} ❌\n\nاكتب رقم الخانة 1-9`, [game.playerX, game.playerO])
     }
     if (text === 'رفض' && same(sender, game.playerO)) { delete games[chat]; return m.reply('❌ رفض اللعبة') }
     return
@@ -171,17 +197,14 @@ handler.before = async (m, { conn }) => {
         let lPoints = addPoints(loser, 5)
         let wWord = winnerWords[Math.floor(Math.random() * winnerWords.length)]
         let lWord = loserWords[Math.floor(Math.random() * loserWords.length)]
-        let nameW = winner === game.playerX ? game.nameX : game.nameO
-        let nameL = loser === game.playerX ? game.nameX : game.nameO
-        msg = `${DECOR}\n🏆 الفائز: ${nameW}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: ${nameL}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
+        msg = `${DECOR}\n🏆 الفائز: @${winner.split('@')[0]}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: @${loser.split('@')[0]}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
       }
       delete games[chat]
-      return sendGame(conn, chat, msg)
+      return sendGame(conn, chat, msg, [game.playerX, game.playerO])
     }
     game.turn = isX ? game.playerO : game.playerX
     let turnSymbol = isX ? '⭕' : '❌'
-    let nameTurn = game.turn === game.playerX ? game.nameX : game.nameO
-    return sendGame(conn, chat, `${render(game.board)}\n\nدور ${nameTurn} ${turnSymbol}`)
+    return sendGame(conn, chat, `${render(game.board)}\n\nدور @${game.turn.split('@')[0]} ${turnSymbol}`, [game.playerX, game.playerO])
   }
 }
 export default handler
