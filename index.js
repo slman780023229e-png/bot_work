@@ -819,7 +819,7 @@ async function connectionUpdate(update) {
   if (connection === 'close' && !existsSync(path.join(sessionDir, 'creds.json'))) {
     if (!printingNoConn) {
       printingNoConn = true
-      await logCritical(chalk.bold.redBright('⚠️ NO CONNECTION, DELETE PrototypeSession FOLDER AND SCAN QR CODE ⚠️'))
+      await logCritical(chalk.bold.redBright('⚠️ لا توجد بيانات جلسة محلية؛ يلزم إعداد ربط أولي فقط إذا كانت هذه أول مرة تشغيل.'))
       setTimeout(() => {
         printingNoConn = false
       }, 1500)
@@ -892,11 +892,60 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
-    // loggedOut (401) هو الحالة الوحيدة التي تسمح بإنشاء ربط جديد.
-    // في Baileys 7.0.0-rc14 قيمة DisconnectReason.loggedOut هي 401.
+    // لا يكفي رقم 401 وحده لإعلان تسجيل الخروج:
+    // بعض إصدارات/مسارات واتساب تعيد 401 برسالة عامة مثل Connection Failure.
+    // لا نبدأ ربطاً جديداً إلا عند وجود دليل صريح إضافي على logout.
+    const errorData = lastDisconnect?.error?.data
+    const errorOutput = lastDisconnect?.error?.output
+    const logoutEvidenceText = [
+      errorMessage,
+      errorName,
+      typeof errorData === 'string' ? errorData : '',
+      errorData?.message,
+      errorData?.reason,
+      errorData?.status,
+      errorData?.error,
+      errorData?.attrs?.reason,
+      errorData?.attrs?.status,
+      errorOutput?.payload?.message,
+      errorOutput?.payload?.error
+    ].filter(Boolean).join(' ').toLowerCase()
+
+    const hasExplicitLogoutEvidence =
+      /logged[\s_-]*out|device[\s_-]*(?:removed|unlinked)|account[\s_-]*removed|phone[\s_-]*removed/.test(logoutEvidenceText)
+
     const isExplicitLogout =
-      statusCode === DisconnectReason.loggedOut ||
-      reason === DisconnectReason.loggedOut
+      statusCode === DisconnectReason.loggedOut &&
+      hasExplicitLogoutEvidence
+
+    // 401 مبهم: احتفظ بملفات الجلسة كما هي وأعد الاتصال بها.
+    // لا أرشفة، لا حذف، ولا طلب QR/Pairing بناءً على Connection Failure فقط.
+    if (statusCode === DisconnectReason.loggedOut && !hasExplicitLogoutEvidence) {
+      authRejected = false
+      console.log(chalk.yellow(
+        '⚠️ وصل 401 دون دليل صريح على تسجيل الخروج (مثل Connection Failure). ' +
+        'سيتم الاحتفاظ بالجلسة وإعادة المحاولة دون طلب ربط جديد.'
+      ))
+      console.log(chalk.gray(
+        `🔎 401 diagnostic: name=${errorName}; message=${errorMessage || 'n/a'}; ` +
+        `data=${typeof errorData === 'string' ? errorData : JSON.stringify(errorData ?? {})}`
+      ))
+
+      if (isShuttingDown || reconnectTimer) return
+      if (currentSock === global.conn) {
+        currentSock = null
+        currentAuthStore = null
+      }
+      if (global.sock === global.conn) global.sock = null
+
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null
+        if (isShuttingDown) return
+        console.log(chalk.cyan('🔄 إعادة المحاولة باستخدام ملفات الجلسة الحالية؛ لن يتم طلب ربط جديد بسبب 401 مبهم.'))
+        await startBot().catch((error) => console.error(chalk.red('❌ Reconnect after ambiguous 401 failed:'), error))
+      }, 8000)
+      return
+    }
 
     if (isExplicitLogout) {
       connectionOpen = false
