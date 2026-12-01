@@ -1,5 +1,5 @@
-// لعبة اكس او - XO - أزرار صغار جنب بعض بدون سهم بـ AIRich
-import { AIRich } from '../core/NIXCODE.js'
+// لعبة اكس او - XO - منشن + اسم فخم جنبه
+import { ButtonV2 } from '../core/NIXCODE.js'
 import fetch from 'node-fetch'
 
 let FANCY_NAMES = {
@@ -17,6 +17,13 @@ let getFancyName = (jid) => {
     if (num.endsWith(k) || k.endsWith(num)) return FANCY_NAMES[k]
   }
   return `Player ${num.slice(-4)}`
+}
+
+// ✦ هنا السر: منشن + اسم جنبه
+// يرجع: @967780023229 𝓢𝓪𝓵𝓶𝓪𝓷
+let tag = (jid) => {
+  let num = String(jid).split('@')[0].split(':')[0].replace(/\D/g, '')
+  return `@${num} ${getFancyName(jid)}`
 }
 
 let games = {}
@@ -61,50 +68,36 @@ let same = (a, b) => {
   if (a === b) return true
   let na = String(a).split('@')[0].split(':')[0].replace(/\D/g, '')
   let nb = String(b).split('@')[0].split(':')[0].replace(/\D/g, '')
-  return na && nb && na === nb
+  if (na && nb) {
+    if (na === nb) return true
+    if (na.slice(-9) === nb.slice(-9)) return true
+  }
+  return false
 }
 
-// ============================================
-// ✦ هنا السر: AIRich + addSuggest = صغار جنب بعض بدون سهم
-// ✦ ButtonV2 = طوال / Button = صغار بس بسهم
-// ============================================
-async function sendGame(conn, chat, body, buttons = []) {
+// ✦ إرسال عادي بصورة + منشن
+async function sendPlain(conn, chat, body, mentions = []) {
+  let thumb = await getGameImage()
+  let fullBody = frame(body)
+  return await conn.sendMessage(chat, { image: thumb, caption: fullBody, mentions })
+}
+
+// ✦ إرسال بزرين + منشن
+async function sendWithButtons(conn, chat, body, buttons = [], mentions = []) {
   let thumb = await getGameImage()
   let fullBody = frame(body)
   try {
-    let card = new AIRich(conn)
-      .setTitle('𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
+    let card = new ButtonV2(conn)
+      .setBody(fullBody)
       .setFooter('© 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓')
-
-    // الصورة
-    if (thumb) card.addImage(thumb)
-
-    // النص
-    card.addText(fullBody)
-
-    // الأزرار الصغار بدون سهم - هنا
-    // buttons = [['1','1'],['2','2']] -> ناخذ النص بس
-    // لما يضغط عليها، واتساب يرسل النص كرسالة "1" و all يمسكها
-    if (buttons.length) {
-      let labels = buttons.map(b => b[0])
-      // للوحة: 1 2 3 4 5 6 7 8 9
-      // للبداية: قبول / رفض
-      card.addSuggest(labels, { scroll: true })
-    }
-
+      // ✦ هذا اللي يخلي المنشن يشتغل في ButtonV2
+      .setContextInfo({ mentionedJid: mentions })
+    if (thumb) card.setThumbnail(thumb)
+    for (let b of buttons) card.addButton(b[0], b[1])
     return await card.send(chat)
-  } catch (e) {
-    console.log('[XO] AIRich فشل:', e.message)
-    return await conn.sendMessage(chat, { text: fullBody })
+  } catch {
+    return await conn.sendMessage(chat, { image: thumb, caption: fullBody, mentions })
   }
-}
-
-let getBoardButtons = (board) => {
-  let btns = []
-  for (let i = 0; i < 9; i++) {
-    if (!board[i]) btns.push([`${i + 1}`, `${i + 1}`])
-  }
-  return btns
 }
 
 function getSelectedId(m) {
@@ -127,12 +120,14 @@ let handler = async (m, { conn, usedPrefix }) => {
   if (games[chat]) return m.reply(frame('⚠️ في لعبة شغالة حالياً'))
   if (!mentioned) return m.reply(frame(`❌ منشن الشخص\nمثال: ${usedPrefix}اكس @الشخص`))
   if (same(mentioned, sender)) return m.reply(frame('❌ ما تقدر تلعب مع نفسك 😂'))
-  let nameX = getFancyName(sender)
-  let nameO = getFancyName(mentioned)
-  games[chat] = { playerX: sender, playerO: mentioned, nameX, nameO, board: ['','','','','','','','',''], turn: sender, status: 'waiting' }
-  await sendGame(conn, chat,
-    `🎮 تحدي اكس او\n${nameX} ❌ 🆚 ⭕ ${nameO}\n\nيا ${nameO} اكتب *قبول* أو اضغط الزر`,
-    [['✅ قبول', 'قبول'], ['❌ رفض', 'رفض']]
+
+  games[chat] = { playerX: sender, playerO: mentioned, board: ['','','','','','','','',''], turn: sender, status: 'waiting' }
+
+  // ✦ المنشن + الاسم جنبه
+  await sendWithButtons(conn, chat,
+    `🎮 تحدي اكس او\n${tag(sender)} ❌ 🆚 ⭕ ${tag(mentioned)}\n\nيا ${tag(mentioned)} اكتب *قبول* أو اضغط الزر`,
+    [['✅ قبول', 'قبول'], ['❌ رفض', 'رفض']],
+    [sender, mentioned]
   )
 }
 handler.help = ['اكس']
@@ -140,31 +135,26 @@ handler.tags = ['game']
 handler.command = /^(اكس|xo)$/i
 
 handler.all = async (m, { conn }) => {
-  if (m.isBaileys) return
+  let botJid = conn.user?.jid || conn.user?.id || ''
+  let isFromBot = m.fromMe || m.isBaileys || same(m.sender, botJid)
+  if (m.isBaileys && !isFromBot) return
   let chat = m.chat
   let game = games[chat]
   if (!game) return
   let text = (getSelectedId(m) || m.text || m.body || '').trim().toLowerCase().replace(/^[.!/#]/, '')
-  // ✦ لو ضغط حبة Suggest، واتساب بيرسل نصها، مثلا "قبول" أو "1"
-  // عشان كذا نشيل الإيموجي لو فيه
-  text = text.replace(/✅|❌|🔄/g, '').trim()
-  // "✅ قبول" تصير "قبول"
-  if (text.includes('قبول')) text = 'قبول'
-  if (text.includes('رفض')) text = 'رفض'
-  if (text.includes('العب')) text = 'اكس'
   let sender = m.sender
 
   if (game.status === 'waiting') {
     if (text === 'قبول' && same(sender, game.playerO)) {
       game.status = 'playing'
-      return sendGame(conn, chat,
-        `⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور ${game.nameX} ❌\n\nاضغط رقم الخانة أو اكتبه`,
-        getBoardButtons(game.board)
+      return sendPlain(conn, chat,
+        `⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور ${tag(game.playerX)} ❌\n\nاكتب رقم الخانة 1-9`,
+        [game.playerX, game.playerO]
       )
     }
     if (text === 'رفض' && same(sender, game.playerO)) {
       delete games[chat]
-      return conn.sendMessage(chat, { text: frame('❌ رفض اللعبة') })
+      return conn.sendMessage(chat, { text: frame('❌ رفض اللعبة'), mentions: [game.playerO] })
     }
     return
   }
@@ -174,7 +164,7 @@ handler.all = async (m, { conn }) => {
     if (!same(sender, game.turn)) return
     if (!/^[1-9]$/.test(text)) return
     let idx = Number(text) - 1
-    if (game.board[idx]) return conn.sendMessage(chat, { text: frame('❌ الخانة مليانة') })
+    if (game.board[idx]) return conn.sendMessage(chat, { text: frame('❌ الخانة مليانة'), mentions: [sender] })
     let isX = same(sender, game.playerX)
     game.board[idx] = isX ? 'X' : 'O'
     let result = checkWin(game.board)
@@ -190,19 +180,17 @@ handler.all = async (m, { conn }) => {
         let lPoints = addPoints(loser, 5)
         let wWord = winnerWords[Math.floor(Math.random() * winnerWords.length)]
         let lWord = loserWords[Math.floor(Math.random() * loserWords.length)]
-        let nameW = winner === game.playerX ? game.nameX : game.nameO
-        let nameL = loser === game.playerX ? game.nameX : game.nameO
-        msg = `🏆 الفائز: ${nameW}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: ${nameL}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
+        msg = `🏆 الفائز: ${tag(winner)}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: ${tag(loser)}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
       }
       delete games[chat]
-      return sendGame(conn, chat, msg, [['🔄 العب مرة ثانية', 'اكس']])
+      return sendPlain(conn, chat, `${msg}\n\nاكتب .اكس @الشخص للعب مرة ثانية`, [game.playerX, game.playerO])
     }
     game.turn = isX ? game.playerO : game.playerX
     let turnSymbol = isX ? '⭕' : '❌'
-    let nameTurn = game.turn === game.playerX ? game.nameX : game.nameO
-    return sendGame(conn, chat,
-      `${render(game.board)}\n\nدور ${nameTurn} ${turnSymbol}\n\nاضغط رقم الخانة أو اكتبه`,
-      getBoardButtons(game.board)
+    let nameTurn = game.turn
+    return sendPlain(conn, chat,
+      `${render(game.board)}\n\nدور ${tag(nameTurn)} ${turnSymbol}\n\nاكتب رقم الخانة 1-9`,
+      [game.playerX, game.playerO]
     )
   }
 }
