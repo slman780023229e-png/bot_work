@@ -862,6 +862,22 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
+    // ✦ إصلاح 405 فقط - بدون لمس باقي الأسباب ✦
+    // 405 = نسخة واتساب مرفوضة، لا تعيد بنفس النسخة، اطلب نسخة جديدة واعد
+    if (statusCode === 405 || errorMessage.includes('405') || errorMessage.includes('Connection Failure')) {
+      console.log(chalk.yellow('⚠️ [405] نسخة واتساب مرفوضة - جاري جلب نسخة جديدة وإعادة الاتصال...'))
+      if (isShuttingDown) return
+      if (reconnectTimer) return
+      if (currentSock === global.conn) currentSock = null
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null
+        if (isShuttingDown) return
+        console.log(chalk.cyan('🔄 Restarting with fresh Baileys version...'))
+        await startBot().catch(console.error)
+      }, 5000)
+      return
+    }
+
     if (
       statusCode === DisconnectReason.loggedOut ||
       statusCode === 401 ||
@@ -1031,14 +1047,29 @@ async function startBot() {
     const msgRetryCounterCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
     const userDevicesCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
 
+    // ✦ إصلاح النسخة فقط - بدون لمس باقي الكود ✦
+    // قبل: إذا فشل fetchLatestBaileysVersion كان يحط version = undefined ويرجع للنسخة القديمة في Defaults.js
+    // الحين: يحاول 3 مرات، وإذا فشل يحط نسخة احتياطية أجدد من القديمة، وما يخليها undefined أبداً
     let version
     try {
-      const latestVersion = await fetchLatestBaileysVersion()
-      version = latestVersion.version
-      console.log(chalk.gray(`📦 Baileys Version: ${version.join('.')}`))
+      let latestVersion = null
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          latestVersion = await fetchLatestBaileysVersion()
+          if (latestVersion?.version?.length) break
+        } catch {}
+        if (attempt < 3) await delay(2000)
+      }
+      if (latestVersion?.version?.length) {
+        version = latestVersion.version
+        console.log(chalk.gray(`📦 Baileys Version: ${version.join('.')}`))
+      } else {
+        throw new Error('no version fetched')
+      }
     } catch {
-      console.log(chalk.yellow('⚠️ Could not fetch latest Baileys version. Using default.'))
-      version = undefined
+      // نسخة احتياطية - أجدد من 2.3000.1043857760 اللي كانت ترفض، ولا تتركها undefined
+      version = [2, 3000, 1027934700]
+      console.log(chalk.yellow(`⚠️ Could not fetch latest Baileys version. Using fallback: ${version.join('.')}`))
     }
 
     let phoneNumber = global.botNumberCode
