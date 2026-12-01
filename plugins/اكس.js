@@ -1,6 +1,7 @@
-// لعبة اكس او - XO - النسخة النهائية الخالية من الأخطاء
+// لعبة اكس او - مربوطة بكلاس TicTacToe
 import { ButtonV2 } from '../core/NIXCODE.js'
 import fetch from 'node-fetch'
+import TicTacToe from '../src/tictactoe.js'
 
 // ============================================
 // ✦ الأسماء الفخمة
@@ -23,8 +24,6 @@ let getFancyName = (jid) => {
   return `Player ${num.slice(-4)}`
 }
 
-// ✦ منشن + اسم جنبه
-// يطلع: @967780023229 𝓢𝓪𝓵𝓶𝓪𝓷
 let tag = (jid) => {
   if (!jid) return ''
   let num = String(jid).split('@')[0].split(':')[0].replace(/\D/g, '')
@@ -35,7 +34,7 @@ let games = {}
 let points = {}
 
 // ============================================
-// ✦ الإطار فوق وتحت نفس الشي
+// ✦ الإطار
 // ============================================
 let TOP = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
 let BOTTOM = `*◇❐ ═━╾ 🎮 ╼━═ ❐◇*`
@@ -63,18 +62,10 @@ let addPoints = (id, n) => {
   return points[num]
 }
 
-let render = (b) => {
-  let c = b.map((v, i) => v === 'X' ? '❌' : v === 'O' ? '⭕' : `${i + 1}️⃣`)
+let render = (tt) => {
+  let b = tt.render()
+  let c = b.map((v) => v === 'X' ? '❌' : v === 'O' ? '⭕' : `${v}️⃣`)
   return `${c[0]} ${c[1]} ${c[2]}\n${c[3]} ${c[4]} ${c[5]}\n${c[6]} ${c[7]} ${c[8]}`
-}
-
-let checkWin = (b) => {
-  let wins = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
-  for (let w of wins) {
-    if (b[w[0]] && b[w[0]] === b[w[1]] && b[w[1]] === b[w[2]]) return b[w[0]]
-  }
-  if (!b.includes('')) return 'تعادل'
-  return null
 }
 
 let same = (a, b) => {
@@ -88,9 +79,6 @@ let same = (a, b) => {
   return false
 }
 
-// ============================================
-// ✦ البداية بس فيها صورة
-// ============================================
 async function sendWithButtons(conn, chat, body, buttons = [], mentions = []) {
   let thumb = await getGameImage()
   let fullBody = frame(body)
@@ -107,9 +95,6 @@ async function sendWithButtons(conn, chat, body, buttons = [], mentions = []) {
   }
 }
 
-// ============================================
-// ✦ الباقي بدون صورة - نص بس + منشن
-// ============================================
 async function sendPlain(conn, chat, body, mentions = []) {
   let fullBody = frame(body)
   return await conn.sendMessage(chat, { text: fullBody, mentions })
@@ -149,9 +134,10 @@ let handler = async (m, { conn, usedPrefix }) => {
     if (!mentioned) return m.reply(frame(`❌ منشن الشخص\nمثال: ${usedPrefix}اكس @الشخص`))
     if (same(mentioned, sender)) return m.reply(frame('❌ ما تقدر تلعب مع نفسك 😂'))
 
-    games[chat] = { playerX: sender, playerO: mentioned, board: ['', '', '', '', '', '', '', '', ''], turn: sender, status: 'waiting' }
+    let tt = new TicTacToe(sender, mentioned)
 
-    // ✦ هنا بس الصورة
+    games[chat] = { playerX: sender, playerO: mentioned, tt, status: 'waiting' }
+
     await sendWithButtons(conn, chat,
       `🎮 تحدي اكس او\n${tag(sender)} ❌ 🆚 ⭕ ${tag(mentioned)}\n\nيا ${tag(mentioned)} اكتب *قبول* أو اضغط الزر`,
       [['✅ قبول', 'قبول'], ['❌ رفض', 'رفض']],
@@ -166,12 +152,10 @@ handler.tags = ['game']
 handler.command = /^(اكس|xo)$/i
 
 // ============================================
-// ✦ المستمع - مصحح
+// ✦ المستمع
 // ============================================
 handler.all = async (m, { conn }) => {
   try {
-    // ✦ الصح: نتجاهل رسائل Baileys، إلا لو كانت من رقم البوت نفسه
-    // هذا يخلي قبول من رقم البوت يشتغل، بدون لوب
     if (m.isBaileys && !m.fromMe) return
     if (!m.message) return
 
@@ -189,7 +173,7 @@ handler.all = async (m, { conn }) => {
       if (text === 'قبول' && same(sender, game.playerO)) {
         game.status = 'playing'
         return await sendPlain(conn, chat,
-          `⚔️ بدأت المعركة\n\n${render(game.board)}\n\nدور ${tag(game.playerX)} ❌\n\nاكتب رقم الخانة 1-9`,
+          `⚔️ بدأت المعركة\n\n${render(game.tt)}\n\nدور ${tag(game.playerX)} ❌\n\nاكتب رقم الخانة 1-9`,
           [game.playerX, game.playerO]
         )
       }
@@ -202,29 +186,37 @@ handler.all = async (m, { conn }) => {
 
     if (game.status === 'playing') {
       if (!same(sender, game.playerX) && !same(sender, game.playerO)) return
-      if (!same(sender, game.turn)) return
-      if (!/^[1-9]$/.test(text)) return
-      let idx = Number(text) - 1
-      if (game.board[idx]) return await conn.sendMessage(chat, { text: frame('❌ الخانة مليانة'), mentions: [sender] })
 
       let isX = same(sender, game.playerX)
-      game.board[idx] = isX ? 'X' : 'O'
-      let result = checkWin(game.board)
+      let expectedPlayer = isX ? 0 : 1
+      if (game.tt.currentTurn !== sender) return
 
-      if (result) {
+      if (!/^[1-9]$/.test(text)) return
+      let idx = Number(text) - 1
+
+      let res = game.tt.turn(expectedPlayer, idx)
+
+      if (res === 0) return await conn.sendMessage(chat, { text: frame('❌ الخانة مليانة'), mentions: [sender] })
+      if (res === -2) return
+      if (res === -3) return await conn.sendMessage(chat, { text: frame('❌ اللعبة خلصت'), mentions: [sender] })
+
+      let winnerJid = game.tt.winner
+      let isDraw = game.tt.board === 511 && !winnerJid
+
+      if (winnerJid || isDraw) {
         let msg = ''
-        if (result === 'تعادل') {
-          msg = `🤝 تعادل!\n\n${render(game.board)}`
+        if (isDraw) {
+          msg = `🤝 تعادل!\n\n${render(game.tt)}`
           addPoints(game.playerX, 10)
           addPoints(game.playerO, 10)
         } else {
-          let winner = result === 'X' ? game.playerX : game.playerO
-          let loser = result === 'X' ? game.playerO : game.playerX
+          let winner = winnerJid
+          let loser = same(winner, game.playerX) ? game.playerO : game.playerX
           let wPoints = addPoints(winner, 50)
           let lPoints = addPoints(loser, 5)
           let wWord = winnerWords[Math.floor(Math.random() * winnerWords.length)]
           let lWord = loserWords[Math.floor(Math.random() * loserWords.length)]
-          msg = `🏆 الفائز: ${tag(winner)}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: ${tag(loser)}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.board)}`
+          msg = `🏆 الفائز: ${tag(winner)}\n✨ ${wWord}\n💎 +50 | رصيدك ${wPoints}\n\n💔 الخاسر: ${tag(loser)}\n${lWord}\n💰 +5 | رصيدك ${lPoints}\n\n${render(game.tt)}`
         }
         let pX = game.playerX
         let pO = game.playerO
@@ -232,10 +224,10 @@ handler.all = async (m, { conn }) => {
         return await sendPlain(conn, chat, `${msg}\n\nاكتب .اكس @الشخص للعب مرة ثانية`, [pX, pO])
       }
 
-      game.turn = isX ? game.playerO : game.playerX
-      let turnSymbol = isX ? '⭕' : '❌'
+      let nextTurnJid = game.tt.currentTurn
+      let turnSymbol = same(nextTurnJid, game.playerX) ? '❌' : '⭕'
       return await sendPlain(conn, chat,
-        `${render(game.board)}\n\nدور ${tag(game.turn)} ${turnSymbol}\n\nاكتب رقم الخانة 1-9`,
+        `${render(game.tt)}\n\nدور ${tag(nextTurnJid)} ${turnSymbol}\n\nاكتب رقم الخانة 1-9`,
         [game.playerX, game.playerO]
       )
     }
