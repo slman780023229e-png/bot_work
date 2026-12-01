@@ -51,7 +51,7 @@ const {
   DisconnectReason,
   useMultiFileAuthState,
   MessageRetryMap,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   jidNormalizedUser,
   delay,
@@ -863,7 +863,6 @@ async function connectionUpdate(update) {
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
     // ✦ إصلاح 405 فقط - بدون لمس باقي الأسباب ✦
-    // 405 = نسخة واتساب مرفوضة، لا تعيد بنفس النسخة، اطلب نسخة جديدة واعد
     if (statusCode === 405 || errorMessage.includes('405') || errorMessage.includes('Connection Failure')) {
       console.log(chalk.yellow('⚠️ [405] نسخة واتساب مرفوضة - جاري جلب نسخة جديدة وإعادة الاتصال...'))
       if (isShuttingDown) return
@@ -1047,16 +1046,20 @@ async function startBot() {
     const msgRetryCounterCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
     const userDevicesCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
 
-    // ✦ إصلاح النسخة فقط - بدون لمس باقي الكود ✦
-    // قبل: إذا فشل fetchLatestBaileysVersion كان يحط version = undefined ويرجع للنسخة القديمة في Defaults.js
-    // الحين: يحاول 3 مرات، وإذا فشل يحط نسخة احتياطية أجدد من القديمة، وما يخليها undefined أبداً
+    // ✦ الحل: جيب النسخة من واتساب ويب نفسه، مو من ريبو Baileys القديم ✦
+    // fetchLatestBaileysVersion كان يرجع 2.3000.1043857760 القديمة كل مرة
+    // fetchLatestWaWebVersion يجيبها من web.whatsapp.com/sw.js وهي الحية
     let version
     try {
       let latestVersion = null
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          latestVersion = await fetchLatestBaileysVersion()
-          if (latestVersion?.version?.length) break
+          const res = await fetchLatestWaWebVersion()
+          if (res?.version?.length && res.isLatest !== false) {
+            latestVersion = res
+            break
+          }
+          console.log(chalk.yellow(`⚠️ النسخة اللي رجعت مو أحدث (isLatest=${res?.isLatest})، محاولة ${attempt}...`))
         } catch {}
         if (attempt < 3) await delay(2000)
       }
@@ -1064,12 +1067,12 @@ async function startBot() {
         version = latestVersion.version
         console.log(chalk.gray(`📦 Baileys Version: ${version.join('.')}`))
       } else {
-        throw new Error('no version fetched')
+        throw new Error('no fresh version')
       }
     } catch {
-      // نسخة احتياطية - أجدد من 2.3000.1043857760 اللي كانت ترفض، ولا تتركها undefined
-      version = [2, 3000, 1027934700]
-      console.log(chalk.yellow(`⚠️ Could not fetch latest Baileys version. Using fallback: ${version.join('.')}`))
+      // احتياطي أجدد من القديمة - نسخة واتساب ويب الحية
+      version = [2, 3000, 1056109635]
+      console.log(chalk.yellow(`⚠️ Could not fetch fresh WaWeb version. Using fallback: ${version.join('.')}`))
     }
 
     let phoneNumber = global.botNumberCode
