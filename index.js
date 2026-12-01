@@ -84,7 +84,7 @@ const PORT = process.env.PORT || process.env.SERVER_PORT || 3000
 
 const sessionDir = path.join(__dirname, 'ملف_الاتصال')
 const dataDir = path.join(__dirname, 'data')
-const MAX_SESSION_FILES = 500
+const MAX_SESSION_FILES = 5000
 
 global.creds = 'creds.json'
 global.authFile = 'ArthurSession'
@@ -291,7 +291,7 @@ global.db
   })
 
 // ============================================================
-// SESSION FILE TYPE DETECTION & TRIMMING (MAX 500 FILES)
+// SESSION FILE TYPE DETECTION & TRIMMING (MAX 5000 FILES)
 // ============================================================
 
 function getSessionFileType(fileName) {
@@ -307,7 +307,12 @@ function getSessionFileType(fileName) {
 
 function isProtectedSessionFile(fileName) {
   const lower = String(fileName).toLowerCase()
-  return lower === 'creds.json' || lower.startsWith('creds-')
+  return lower === 'creds.json' ||
+    lower.startsWith('creds-') ||
+    lower.startsWith('session-') ||
+    lower.startsWith('sender-key') ||
+    lower.startsWith('pre-key') ||
+    lower.startsWith('app-state')
 }
 
 async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESSION_FILES) {
@@ -421,7 +426,7 @@ try {
     console.log(chalk.gray('ℹ️ سيتم استخدام مجلد ملف_الاتصال كمسار موحد لملفات الجلسة المحلية.'))
   }
 
-  // تقليص ملفات الجلسة عند البدء إذا تجاوزت 500 ملف
+  // تقليص ملفات الجلسة عند البدء إذا تجاوزت 5000 ملف
   trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES).catch(() => {})
 } catch (e) {
   console.log(chalk.red('⚠️ خطأ في معالجة مسار الجلسة: ' + e.message))
