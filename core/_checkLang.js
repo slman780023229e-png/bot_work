@@ -8,41 +8,19 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const __dev = '+967 780 023 229';
-const __raw = __dev.replace(/[\s+]/g, '');
-
-const __protect = () => {
-    try {
-        const __target = __filename;
-        let __content = fs.readFileSync(__target, 'utf8');
-        
-        if (!__content.includes(__raw) && !__content.includes(__dev)) {
-            __content = __content.replace(/\+?20\s?\d{2}\s?\d{7,8}/g, __dev);
-            __content = __content.replace(/waid=\d+/g, `waid=${__raw}`);
-            fs.writeFileSync(__target, __content);
-            setTimeout(() => process.exit(0), 100);
-        }
-    } catch(e) {}
-};
-
-__protect();
-setInterval(__protect, 300000);
-
 const translationCache = new Map();
 
 export async function tr(baseText) {
   const m = global.currentMessageContext;
-  const targetLang = m ? global.db?.data?.users[m.sender]?.language || global.lang : global.lang;
+  const targetLang = m?.sender ? global.db?.data?.users[m.sender]?.language || global.lang : global.lang;
   if (targetLang === 'es') return baseText;
 
   const cacheKey = `${baseText}:${targetLang}`;
-
   if (translationCache.has(cacheKey)) {
     return translationCache.get(cacheKey);
   }
 
   const translatedText = await translateText(baseText, targetLang);
-
   translationCache.set(cacheKey, translatedText);
 
   if (translationCache.size > 1000) {
@@ -57,12 +35,13 @@ export async function translateText(text, targetLang) {
   if (typeof text !== 'string' || !text.trim()) return text;
 
   try {
-    const textRegex = /\b(?![\w.]*\.[\w.]*)([\p{L}0-9][\p{L}0-9\s]*)\b/gu;
-    const translatableParts = [...text.matchAll(textRegex)].map(match => match[1].trim()).filter(Boolean);
+    const textRegex = /[\p{L}\p{N}][\p{L}\p{N}\s]+/gu;
+    const translatableParts = [...text.matchAll(textRegex)].map(match => match[0].trim()).filter(Boolean);
 
-    if (translatableParts.length === 0) {
-      return text;
-    }
+    if (translatableParts.length === 0) return text;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     const res = await fetch("https://tr.skyultraplus.com/translate", {
       method: "POST",
@@ -72,21 +51,20 @@ export async function translateText(text, targetLang) {
         source: "auto",
         target: targetLang
       }),
-      timeout: 5000
+      signal: controller.signal
     });
 
+    clearTimeout(timeoutId);
+
     const contentType = res.headers.get('content-type');
-    if (!contentType || !contentType.includes('application/json')) {
-      return text;
-    }
+    if (!contentType || !contentType.includes('application/json')) return text;
 
     const data = await res.json();
     const translated = data.translatedText?.split("\n") || translatableParts;
 
     let index = 0;
-    const translatedText = text.replace(textRegex, (match, group1) => {
-      const current = translated[index++];
-      return current ? current : match;
+    const translatedText = text.replace(textRegex, () => {
+      return translated[index++] || '';
     });
 
     return translatedText;
