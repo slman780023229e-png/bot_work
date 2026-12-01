@@ -795,7 +795,7 @@ async function connectionUpdate(update) {
   if (connection === 'close' && !existsSync(path.join(sessionDir, 'creds.json'))) {
     if (!printingNoConn) {
       printingNoConn = true
-      await logCritical(chalk.bold.redBright('⚠️ NO CONNECTION, DELETE PrototypeSession FOLDER AND SCAN QR CODE ⚠️'))
+      await logCritical(chalk.bold.redBright('⚠️ لا توجد بيانات creds.json في مجلد ملف_الاتصال. لم يتم حذف أي جلسة؛ تحقق من استعادة ملفات الاتصال قبل إعادة الربط.'))
       setTimeout(() => {
         printingNoConn = false
       }, 1500)
@@ -867,9 +867,10 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
-    // ✦ إصلاح 405 فقط - بدون لمس باقي الأسباب ✦
-    if (statusCode === 405 || errorMessage.includes('405') || errorMessage.includes('Connection Failure')) {
-      console.log(chalk.yellow('⚠️ [405] نسخة واتساب مرفوضة - جاري جلب نسخة جديدة وإعادة الاتصال...'))
+    // 405 يعني رفض نسخة WhatsApp Web. لا تعتبر رسالة Connection Failure العامة
+    // دليلاً على 405؛ قد تكون الاستجابة 401 (رفض مصادقة) ويجب التعامل معها أدناه.
+    if (statusCode === 405 || /\\b405\\b/.test(errorMessage)) {
+      console.log(chalk.yellow('⚠️ [405] نسخة WhatsApp Web مرفوضة - ستتم إعادة المحاولة دون حذف بيانات الجلسة...'))
       if (isShuttingDown) return
       if (reconnectTimer) return
       if (currentSock === global.conn) currentSock = null
@@ -891,8 +892,8 @@ async function connectionUpdate(update) {
     ) {
       connectionOpen = false
       authRejected = true
-      console.log(chalk.red.bold('🚫 WhatsApp rejected or replaced this session (401 / loggedOut / badSession / connectionReplaced).'))
-      console.log(chalk.yellow('🛡️ Saved authentication data was NOT deleted. Automatic reconnect is paused to avoid repeated pairing attempts.'))
+      console.log(chalk.red.bold(`🚫 WhatsApp رفض بيانات المصادقة أو استبدل الجلسة (status=${statusCode ?? reason ?? 'unknown'}).`))
+      console.log(chalk.yellow('🛡️ لم يتم حذف أو استبدال أي ملف جلسة. أوقفنا إعادة المحاولة التلقائية حتى لا ندخل في حلقة ربط متكررة.'))
       // A logged-out/401 session cannot be repaired by reconnecting in a loop.
       // Preserve the credentials for inspection/backup and wait for an explicit restart.
       try {
