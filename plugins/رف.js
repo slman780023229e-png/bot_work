@@ -6,7 +6,7 @@ if (!who)    return m.reply('منشن الشخص الي تريد رفعه')
 await conn.groupParticipantsUpdate(m.chat, [who],  'promote') 
  return m.reply('تم الرفع ✅') 
 
-
+} 
 
 handler.command = ['رف'] 
 export default handler
