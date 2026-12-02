@@ -3,7 +3,7 @@ name: ARTHUR BOT - Auto Save & Protected Session
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 */4 * * *'
+    - cron: '59 */4 * * *'
 
 permissions:
   contents: write
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-and-run:
     runs-on: ubuntu-latest
-    timeout-minutes: 270
+    timeout-minutes: 299
 
     steps:
 
