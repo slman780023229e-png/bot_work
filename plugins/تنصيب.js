@@ -22,11 +22,10 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const gataJBOptions = {}
-const maxAttempts = 5
+const maxAttempts = 999999
 if (!(global.conns instanceof Array)) global.conns = []
 
-// ✅ الكود الثابت حقك
-const FIXED_CODE = 'ARTHUR78' // ارثر + 78
+const FIXED_CODE = 'ARTHUR78'
 const PAIRING_IMAGE = 'https://raw.githubusercontent.com/slman780023229e-png/-arthur-media/main/bot/arthur_ra2m47.jpg'
 
 function extractNumber(input) {
@@ -41,20 +40,16 @@ function isValidPhoneNumber(number) {
     number = String(number).replace(/\D/g, '')
     if (number.length < 7 || number.length > 15) return false
     if (/^(\d)\1+$/.test(number)) return false
-    // ✅ ارفض LID - يبدأ بـ 115 وطوله 11
     if (number.startsWith('115') && number.length === 11) return false
     return true
 }
 
-// ✅ تنظيف الرقم - يشيل :0 حق الجهاز و @s.whatsapp.net
 function cleanNum(jid) {
     if (!jid) return ''
     return String(jid).split(':')[0].split('@')[0].replace(/\D/g, '')
 }
 
-// ✅ تجيب الرقم الحقيقي لأي شخص، مو LID، وبدون صفر زيادة
 async function getRealNumber(m, conn) {
-    // 1. حاول من الرسالة نفسها
     let candidates = [
         m.key?.participantPn,
         m.key?.remoteJidPn,
@@ -62,14 +57,11 @@ async function getRealNumber(m, conn) {
         m.key?.participantAlt,
         m.senderPn
     ]
-
     for (let c of candidates) {
         let num = cleanNum(c)
         if (num.startsWith('967') && num.length === 12) return num
         if (num.length >= 7 && num.length <= 15 && !num.startsWith('115')) return num
     }
-
-    // 2. حاول من معلومات القروب - القروب فيه ربط LID -> PN
     try {
         if (m.isGroup) {
             const meta = await conn.groupMetadata(m.chat)
@@ -85,8 +77,6 @@ async function getRealNumber(m, conn) {
             }
         }
     } catch {}
-
-    // 3. حاول من ذاكرة البوت LID Mapping
     try {
         const lid = cleanNum(m.sender)
         if (conn.signalRepository?.lidMapping?.getPNForLID) {
@@ -104,17 +94,13 @@ async function getRealNumber(m, conn) {
             }
         }
     } catch {}
-
-    // 4. في الخاص، m.chat نفسه احيانا يكون PN
     try {
         let chatNum = cleanNum(m.chat)
         if (!m.isGroup && chatNum.length >= 7 && chatNum.length <= 15 && !chatNum.startsWith('115')) return chatNum
     } catch {}
-
     return ''
 }
 
-// ✅ رفع الصورة بنفس أسلوب ملف الأوامر
 async function preparePairingImage(conn, url) {
     try {
         const uploadFn = conn.waUploadToServer || conn.uploadFile
@@ -134,11 +120,9 @@ async function preparePairingImage(conn, url) {
     }
 }
 
-// ✅ إرسال الصورة مع زر النسخ بنفس بنية الرسائل التفاعلية في ملف الأوامر
 async function sendPairingCardWithCopy(conn, m, bodyText, codeToCopy) {
     const media = await preparePairingImage(conn, PAIRING_IMAGE)
     const codeStr = String(codeToCopy || FIXED_CODE).trim()
-
     const interactiveMessage = {
         body: { text: bodyText },
         footer: { text: '✦ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 | الأفضل دائماً ✦' },
@@ -163,7 +147,6 @@ async function sendPairingCardWithCopy(conn, m, bodyText, codeToCopy) {
             messageParamsJson: ''
         }
     }
-
     try {
         const outgoing = generateWAMessageFromContent(
             m.chat,
@@ -177,6 +160,20 @@ async function sendPairingCardWithCopy(conn, m, bodyText, codeToCopy) {
             caption: `${bodyText}\n\n*┃* 📋 ╎ الكود: \`${codeStr}\`\n*◇❐ ═╾⚡╼═ ❐◇*`
         }, { quoted: m })
     }
+}
+
+// ✅ فحص الجلسة القديمة لما يطلب تنصيب من جديد - فقط هنا يصير الحذف
+async function checkOldSession(number, pathGataJadiBot, m) {
+    if (!fs.existsSync(path.join(pathGataJadiBot, 'creds.json'))) return 'NEW'
+    let oldSock = global.conns.find(c => {
+        let j = cleanNum(c.user?.jid || '')
+        return j === number || j.endsWith(number) || number.endsWith(j)
+    })
+    if (oldSock && oldSock.ws?.readyState === 1) {
+        await m.reply(`✅ *بوتك شغال اصلا*\n📱 الرقم: *${number}*\nما يحتاج تنصيب من جديد`)
+        return 'ALREADY_ONLINE'
+    }
+    return 'TRY_RECONNECT'
 }
 
 let handler = async (m, { conn, args, usedPrefix, command, text }) => {
@@ -204,31 +201,18 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
         let fullText = args.join(' ') || (text || '')
         let number = extractNumber(fullText)
 
-        // ✅ اذا ما كتب رقم، جيب رقم اللي ارسل الرسالة (اي شخص) تلقائياً
         if (!number) {
             number = await getRealNumber(m, conn)
             if (number.startsWith('115') || number.length > 15) number = ''
-
             if (number && isValidPhoneNumber(number)) {
-                await m.reply(
-`*◇❐ ═╾⚡╼═ ❐◇*
-*┃* 🤖 ╎ تم أخذ رقمك تلقائياً: *${number}*
-*┃* ⏳ ╎ جاري تجهيز البوت الفرعي لك
-*◇❐ ═╾⚡╼═ ❐◇*`
-                )
+                await m.reply(`*◇❐ ═╾⚡╼═ ❐◇*\n*┃* 🤖 ╎ تم أخذ رقمك تلقائياً: *${number}*\n*┃* ⏳ ╎ جاري تجهيز البوت الفرعي لك\n*◇❐ ═╾⚡╼═ ❐◇*`)
             } else {
                 number = ''
             }
         }
 
         if (!number) {
-            return m.reply(
-`*◇❐ ═╾⚡╼═ ❐◇*
-*┃* 🤖 ╎ *تـنـصـيـب بـوت فـرعـي*
-*┃* ⚠️ ╎ تعذر قراءة رقمك تلقائياً
-*┃* 📌 ╎ *${usedPrefix + command} 967780023229*
-*◇❐ ═╾⚡╼═ ❐◇*`
-            )
+            return m.reply(`*◇❐ ═╾⚡╼═ ❐◇*\n*┃* 🤖 ╎ *تـنـصـيـب بـوت فـرعـي*\n*┃* ⚠️ ╎ تعذر قراءة رقمك تلقائياً\n*┃* 📌 ╎ *${usedPrefix + command} 967780023229*\n*◇❐ ═╾⚡╼═ ❐◇*`)
         }
         if (!isValidPhoneNumber(number)) {
             return m.reply(`❌ *رقم غير صالح:* ${number}`)
@@ -237,6 +221,10 @@ let handler = async (m, { conn, args, usedPrefix, command, text }) => {
         let id = number
         let pathGataJadiBot = path.join('./2BSubBot/', id)
         if (!fs.existsSync(pathGataJadiBot)) fs.mkdirSync(pathGataJadiBot, { recursive: true })
+
+        // ✅ فحص قبل التنصيب: اذا شغال لا تنصب من جديد
+        let sessionCheck = await checkOldSession(number, pathGataJadiBot, m)
+        if (sessionCheck === 'ALREADY_ONLINE') return
 
         gataJBOptions.pathGataJadiBot = pathGataJadiBot
         gataJBOptions.m = m
@@ -257,6 +245,7 @@ export default handler
 
 export async function gataJadiBot(options, number) {
     let { pathGataJadiBot, m, conn } = options
+    let isManualInstall = options.fromCommand === true
     if (!fs.existsSync(pathGataJadiBot)) fs.mkdirSync(pathGataJadiBot, { recursive: true })
 
     try {
@@ -280,6 +269,9 @@ export async function gataJadiBot(options, number) {
         sock.isInit = false
         let isInit = true
         let reconnectAttempts = 0
+        let isReconnecting = false
+        let keepAliveInterval = null
+        let monitorInterval = null
         const botName = `Sub-bot (+${number})`
 
         async function connectionUpdate(update) {
@@ -287,7 +279,6 @@ export async function gataJadiBot(options, number) {
             if (isNewLogin) sock.isInit = false
             if (qr) {
                 try {
-                    // ✅ الكود الثابت ARTHUR78 - ارثر + 78
                     let secret = ''
                     try {
                         secret = await sock.requestPairingCode(number, FIXED_CODE)
@@ -297,7 +288,6 @@ export async function gataJadiBot(options, number) {
                         secret = await sock.requestPairingCode(number)
                     }
                     secret = secret?.match(/.{1,4}/g)?.join('-') || secret
-
                     if (m?.chat) {
                         const bodyMsg =
 `*◇❐ ═╾⚡╼═ ❐◇*
@@ -309,7 +299,6 @@ export async function gataJadiBot(options, number) {
 *┃* ❷ ╎ الثلاث نقاط ← الأجهزة المرتبطة
 *┃* ❸ ╎ ربط برقم الهاتف وأدخل الكود
 *◇❐ ═╾⚡╼═ ❐◇*`
-
                         await sendPairingCardWithCopy(conn, m, bodyMsg, secret)
                     }
                     console.log('[jadibot] كود التنصيب للرقم', number, ':', secret)
@@ -320,27 +309,41 @@ export async function gataJadiBot(options, number) {
             }
 
             const reason = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.output?.payload?.statusCode
+
             if (connection === 'close') {
-                if (reason === 428 || reason === 408 || reason === 515) {
-                    if (reconnectAttempts < maxAttempts) {
-                        reconnectAttempts++
-                        await sleep(Math.pow(2, reconnectAttempts) * 1000)
-                        await creloadHandler(true).catch(console.error)
-                    }
-                }
-                if (reason === 440 || reason === 405 || reason === 401 || reason === 403) {
+                if (keepAliveInterval) clearInterval(keepAliveInterval)
+
+                // ✅ الحالة الوحيدة اللي نمسح فيها الجلسة: تنصيب يدوي + خطأ 401
+                // يعني المستخدم طلب تنصيب وواتساب قال ان الجلسة ماتت
+                if (isManualInstall && (reason === 401 || reason === 403)) {
+                    console.log(`[jadibot] ${number} تنصيب يدوي فشل 401 - حذف الجلسة وطلب كود جديد`)
                     try { sock.ws.close() } catch {}
                     sock.ev.removeAllListeners()
                     let i = global.conns.indexOf(sock)
                     if (i >= 0) global.conns.splice(i, 1)
-                    if (reason === 405 || reason === 401 || reason === 403) {
-                        try { fs.rmSync(pathGataJadiBot, { recursive: true, force: true }) } catch {}
-                    }
+                    try { fs.rmSync(pathGataJadiBot, { recursive: true, force: true }) } catch {}
+                    if (m?.chat) await conn.sendMessage(m.chat, { text: `⚠️ الجلسة القديمة للرقم ${number} انتهت، جاري طلب كود جديد... ارسل تنصيب مرة ثانية` }, { quoted: m }).catch(()=>{})
+                    return
+                }
+
+                // ✅ غير كذا: تلقائي = ممنوع حذف الجلسة أبدا، اعادة اتصال فقط
+                if (!isReconnecting) {
+                    isReconnecting = true
+                    reconnectAttempts++
+                    let delay = Math.min(5000 * reconnectAttempts, 30000)
+                    console.log(`[jadibot] ${number} انقطع (${reason}) - اعادة اتصال تلقائية بعد ${delay/1000} ثانية - بدون حذف جلسة - محاولة ${reconnectAttempts}`)
+                    await sleep(delay)
+                    isReconnecting = false
+                    // بعد اول اعادة اتصال ناجحة، نلغي وضع التنصيب اليدوي عشان ما يمسح بعدين
+                    isManualInstall = false
+                    await creloadHandler(true).catch(console.error)
                 }
             }
 
             if (connection == 'open') {
                 reconnectAttempts = 0
+                isReconnecting = false
+                isManualInstall = false // نجح الاتصال، صار تلقائي من الحين
                 const oldIndex = global.conns.findIndex(c => c.user?.jid === sock.user?.jid && c !== sock)
                 if (oldIndex >= 0) {
                     try { global.conns[oldIndex].ws.close() } catch {}
@@ -349,18 +352,32 @@ export async function gataJadiBot(options, number) {
                 sock.isInit = true
                 global.conns.push(sock)
                 console.log(chalk.bold.cyanBright(`\n🟢 ${botName} connected\n`))
-                if (m?.chat) {
+
+                if (keepAliveInterval) clearInterval(keepAliveInterval)
+                keepAliveInterval = setInterval(() => {
+                    try { sock.sendPresenceUpdate('available') } catch {}
+                }, 25000)
+
+                if (m?.chat && options.fromCommand) {
+                    // نرسل رسالة النجاح مرة واحدة فقط
+                    options.fromCommand = false
                     await conn.sendMessage(m.chat, {
-                        text:
-`*◇❐ ═╾⚡╼═ ❐◇*
-*┃* ✅ ╎ *تـم الاتـصـال بـنـجـاح*
-*┃* 📱 ╎ الرقم: *${number}*
-*┃* 🤖 ╎ البوت الفرعي جاهز للعمل
-*◇❐ ═╾⚡╼═ ❐◇*`
-                    }, { quoted: m })
+                        text: `*◇❐ ═╾⚡╼═ ❐◇*\n*┃* ✅ ╎ *تـم الاتـصـال بـنـجـاح*\n*┃* 📱 ╎ الرقم: *${number}*\n*┃* 🤖 ╎ البوت الفرعي جاهز للعمل\n*◇❐ ═╾⚡╼═ ❐◇*`
+                    }, { quoted: m }).catch(()=>{})
                 }
             }
         }
+
+        // ✅ مراقب: لو طفى يرجعه تلقائي بدون كود وبدون حذف
+        if (monitorInterval) clearInterval(monitorInterval)
+        monitorInterval = setInterval(async () => {
+            try {
+                if (!sock.user || sock.ws?.readyState === 3) {
+                    console.log(`[jadibot] مراقب: ${number} طافي، جاري اعادة تشغيله بدون حذف جلسة...`)
+                    await creloadHandler(true).catch(()=>{})
+                }
+            } catch {}
+        }, 30000)
 
         setInterval(async () => {
             if (!sock.user) {
@@ -414,7 +431,7 @@ export async function gataJadiBot(options, number) {
         creloadHandler(false)
     } catch (e) {
         console.log('[jadibot] خطأ عام:', e.message)
-        if (m?.chat) await conn.sendMessage(m.chat, { text: `❌ خطأ في التنصيب: ${e.message}` }, { quoted: m })
+        if (m?.chat) await conn.sendMessage(m.chat, { text: `❌ خطأ في التنصيب: ${e.message}` }, { quoted: m }).catch(()=>{})
     }
 }
 
