@@ -4,8 +4,8 @@
 const pendingTimers = new Map()
 const alreadyReplied = new Map()
 
-// بدون أي إيموجي
-const BUSY_MSG = "انا مشغول عندما اتوفر سوف ارد عليك لاحقا"
+// نفس الجملة، بس الإيموجي مختلف - مو توسل
+const BUSY_MSG = "انا مشغول عندما اتوفر سوف ارد عليك لاحقا 🩸"
 
 // ============================================
 // ✦ الأوامر
@@ -18,7 +18,7 @@ let handler = async (m, { conn, usedPrefix }) => {
       global.db.data.settings["autoBusy"] = true
       if (global.db.save) await global.db.save()
       else if (global.db.write) await global.db.write()
-      return m.reply("✅ تم تفعيل مانع الخاص\nبيرد الحين حتى عليك انت")
+      return m.reply("✅ تم تفعيل مانع الخاص\nالخاص الحين مقفل على الكل")
     }
     if (text === "مانع_خاص تعطيل" || text === "مانع-خاص تعطيل" || text === "مانع خاص تعطيل") {
       if (!global.db.data.settings) global.db.data.settings = {}
@@ -44,21 +44,19 @@ handler.all = async (m, { conn }) => {
   try {
     if (m.isBaileys && !m.fromMe) return
     if (!m.message) return
-    // شلنا منع المالك - الحين بيرد حتى على رسايلك انت
+    if (m.fromMe) return
 
     let chat = m.chat
     if (!chat.endsWith("@s.whatsapp.net")) return
     if (chat === "status@broadcast") return
 
-    // نفس سطر اكس او - يمسك رسائل نفسك
-    let sender = m.sender || (m.fromMe ? (conn.user?.jid || conn.user?.id) : '')
+    let sender = m.sender || ''
     if (!sender) return
     let senderNumber = String(sender).split("@")[0].split(":")[0].replace(/\D/g, "")
 
     let text = String(m.text || m.body || "").trim()
-    // لا ترد على رسالتك انت حق "انا مشغول" عشان ما يسوي لوب
+    // لا ترد على رسالة المانع نفسها عشان ما يسوي لوب
     if (text.includes("انا مشغول")) return
-    // لا ترد على الأوامر نفسها
     if (text.includes("مانع_خاص") || text.includes("مانع-خاص") || text.includes("مانع خاص")) return
 
     let isActive = global.db.data.settings?.["autoBusy"]
