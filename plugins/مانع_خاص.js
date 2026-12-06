@@ -4,26 +4,30 @@
 const pendingTimers = new Map()
 const alreadyReplied = new Map()
 
+// بدون أي إيموجي
+const BUSY_MSG = "انا مشغول عندما اتوفر سوف ارد عليك لاحقا"
+
 // ============================================
 // ✦ الأوامر
 // ============================================
 let handler = async (m, { conn, usedPrefix }) => {
   try {
     let text = (m.text || m.body || "").trim().toLowerCase().replace(/^[.!/#]/, '')
-    // مانع_خاص تفعيل / تعطيل / حالة
     if (text === "مانع_خاص تفعيل" || text === "مانع-خاص تفعيل" || text === "مانع خاص تفعيل") {
       if (!global.db.data.settings) global.db.data.settings = {}
       global.db.data.settings["autoBusy"] = true
-      await global.db.write()
+      if (global.db.save) await global.db.save()
+      else if (global.db.write) await global.db.write()
       return m.reply("✅ تم تفعيل مانع الخاص\nبيرد الحين حتى عليك انت")
     }
-    if (text === "مانع_خاص تعطيل" || text === "مانع-خاص تعطيل") {
+    if (text === "مانع_خاص تعطيل" || text === "مانع-خاص تعطيل" || text === "مانع خاص تعطيل") {
       if (!global.db.data.settings) global.db.data.settings = {}
       global.db.data.settings["autoBusy"] = false
-      await global.db.write()
+      if (global.db.save) await global.db.save()
+      else if (global.db.write) await global.db.write()
       return m.reply("❌ تم تعطيل مانع الخاص")
     }
-    if (text === "مانع_خاص حالة" || text === "مانع-خاص حالة") {
+    if (text === "مانع_خاص حالة" || text === "مانع-خاص حالة" || text === "مانع خاص حالة") {
       let st = global.db.data.settings?.["autoBusy"]
       return m.reply(`الحالة: ${st ? "مفعّل ✅" : "معطّل ❌"}`)
     }
@@ -40,9 +44,9 @@ handler.all = async (m, { conn }) => {
   try {
     if (m.isBaileys && !m.fromMe) return
     if (!m.message) return
+    // شلنا منع المالك - الحين بيرد حتى على رسايلك انت
 
     let chat = m.chat
-    // خاص فقط
     if (!chat.endsWith("@s.whatsapp.net")) return
     if (chat === "status@broadcast") return
 
@@ -55,7 +59,7 @@ handler.all = async (m, { conn }) => {
     // لا ترد على رسالتك انت حق "انا مشغول" عشان ما يسوي لوب
     if (text.includes("انا مشغول")) return
     // لا ترد على الأوامر نفسها
-    if (text.includes("مانع_خاص") || text.includes("مانع-خاص")) return
+    if (text.includes("مانع_خاص") || text.includes("مانع-خاص") || text.includes("مانع خاص")) return
 
     let isActive = global.db.data.settings?.["autoBusy"]
     if (!isActive) return
@@ -68,7 +72,7 @@ handler.all = async (m, { conn }) => {
 
     let timer = setTimeout(async () => {
       pendingTimers.delete(chat)
-      await conn.sendMessage(chat, { text: "انا مشغول عندما اتوفر سوف ارد عليك لاحقا 🙏" })
+      await conn.sendMessage(chat, { text: BUSY_MSG })
       alreadyReplied.set(chat, Date.now())
       console.log(`[مانع_خاص] ✅ تم الارسال لـ ${senderNumber}`)
     }, 60 * 1000)
