@@ -23,7 +23,7 @@ import fs, {
 import * as fsPromises from 'fs/promises'
 import { readdir, stat, unlink } from 'fs/promises'
 import yargs from 'yargs'
-import { spawn, spawnSync } from 'child_process'
+import { spawn } from 'child_process'
 import lodash from 'lodash'
 import { gataJadiBot } from './plugins/تنصيب.js'
 import chalk from 'chalk'
@@ -241,6 +241,8 @@ global.db.loadDatabase = async function () {
     const seenIds = new Set()
     for (const doc of docs) {
       const originalId = unsanitizeId(doc._id)
+      // Never delete a database record during startup. If legacy IDs collide
+      // after decoding, keep the first in-memory value and leave both on disk.
       if (seenIds.has(originalId)) {
         console.warn(`[Database] Legacy ID collision in ${category}; preserved document ${doc._id}.`)
         continue
@@ -316,8 +318,10 @@ function isProtectedSessionFile(fileName) {
 async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESSION_FILES) {
   try {
     if (!fs.existsSync(dirPath)) return 0
+
     const entries = await fsPromises.readdir(dirPath, { withFileTypes: true })
     const fileEntries = []
+
     for (const entry of entries) {
       if (!entry.isFile()) continue
       const fullPath = path.join(dirPath, entry.name)
@@ -332,22 +336,31 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         })
       } catch {}
     }
+
     if (fileEntries.length <= maxFiles) return 0
+
     let excessToDelete = fileEntries.length - maxFiles
     const deletableByType = new Map()
     const totalDeletable = []
+
     for (const item of fileEntries) {
       if (item.protected) continue
       if (!deletableByType.has(item.type)) deletableByType.set(item.type, [])
       deletableByType.get(item.type).push(item)
       totalDeletable.push(item)
     }
+
     if (totalDeletable.length === 0 || excessToDelete <= 0) return 0
+
+    // ترتيب كل نوع من الأقدم إلى الأحدث لحذف الأقدم أولاً
     for (const [, list] of deletableByType.entries()) {
       list.sort((a, b) => a.mtimeMs - b.mtimeMs)
     }
+
     const toDeleteSet = new Set()
     const typeKeys = Array.from(deletableByType.keys())
+
+    // توزيع الحذف بالتدريج على الأنواع المختلفة حتى لا يُفرَّغ نوع واحد بالكامل
     while (excessToDelete > 0) {
       let deletedInRound = 0
       for (const type of typeKeys) {
@@ -362,6 +375,7 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
       }
       if (deletedInRound === 0) break
     }
+
     let deletedCount = 0
     for (const targetFile of toDeleteSet) {
       try {
@@ -369,6 +383,7 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         deletedCount++
       } catch {}
     }
+
     if (deletedCount > 0) {
       console.log(
         chalk.cyan(
@@ -376,126 +391,11 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         )
       )
     }
+
     return deletedCount
   } catch (err) {
     console.warn(chalk.yellow(`⚠️ تعذر تقليص ملفات الجلسة: ${err?.message || err}`))
     return 0
-  }
-}
-
-// ============================================================
-// SESSION RESTORE FROM ENV - SESSION_B64 / SESSION_DATA
-// ============================================================
-// يدعم 3 أشكال:
-// 1) SESSION_B64 = base64 لـ ZIP فيه كل ملفات مجلد ملف_الاتصال (الأفضل)
-// 2) SESSION_B64 = base64 لـ JSON فيه { "creds.json": "base64...", "pre-key-...": "base64..." }
-// 3) SESSION_B64 أو SESSION_DATA = نص creds.json مباشرة أو base64 له
-
-function restoreSessionFromEnv() {
-  try {
-    fs.mkdirSync(sessionDir, { recursive: true })
-    const localCredsPath = path.join(sessionDir, 'creds.json')
-    const existingFiles = fs.existsSync(sessionDir) ? fs.readdirSync(sessionDir).filter(f => fs.statSync(path.join(sessionDir, f)).isFile()) : []
-    if (existingFiles.length > 0 && fs.existsSync(localCredsPath)) {
-      return false // الجلسة موجودة، لا تستعيد
-    }
-
-    const b64 = (process.env.SESSION_B64 || '').trim()
-    const rawData = (process.env.SESSION_DATA || '').trim()
-
-    // --- الحالة 1 و 2: SESSION_B64 ---
-    if (b64) {
-      let buf
-      try {
-        buf = Buffer.from(b64, 'base64')
-      } catch { buf = null }
-
-      if (buf && buf.length > 0) {
-        // هل هو ZIP ؟ يبدأ بـ PK
-        if (buf[0] === 0x50 && buf[1] === 0x4b) {
-          const tmpZip = path.join(os.tmpdir(), `arthur-session-${Date.now()}.zip`)
-          fs.writeFileSync(tmpZip, buf)
-          // نحاول فك الضغط بأداة النظام unzip
-          const res = spawnSync('unzip', ['-o', '-q', tmpZip, '-d', sessionDir], { encoding: 'utf-8' })
-          try { fs.unlinkSync(tmpZip) } catch {}
-          if (res.status === 0 && fs.existsSync(localCredsPath)) {
-            console.log(chalk.green('✅ تم استعادة الجلسة كاملة من SESSION_B64 (ZIP).'))
-            return true
-          }
-          // لو فك الضغط طلع مجلد داخلي واحد، انقل ملفاته
-          try {
-            const inner = fs.readdirSync(sessionDir, { withFileTypes: true }).filter(d => d.isDirectory())
-            for (const d of inner) {
-              const innerPath = path.join(sessionDir, d.name)
-              const files = fs.readdirSync(innerPath)
-              for (const f of files) {
-                const from = path.join(innerPath, f)
-                if (fs.statSync(from).isFile()) fs.copyFileSync(from, path.join(sessionDir, f))
-              }
-            }
-            if (fs.existsSync(localCredsPath)) {
-              console.log(chalk.green('✅ تم استعادة الجلسة من SESSION_B64 (ZIP - مجلد داخلي).'))
-              return true
-            }
-          } catch {}
-          console.log(chalk.yellow('⚠️ SESSION_B64 كان ZIP لكن فك الضغط لم ينجح، جاري تجربة باقي الطرق...'))
-        } else {
-          // جرب هل هو JSON فيه خريطة ملفات؟
-          const text = buf.toString('utf-8').trim()
-          try {
-            const parsed = JSON.parse(text)
-            // خريطة ملفات: { "creds.json": "base64..." }
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !parsed.creds && !parsed.me) {
-              let count = 0
-              for (const [name, val] of Object.entries(parsed)) {
-                try {
-                  const fileBuf = Buffer.from(String(val), 'base64')
-                  // لو القيمة مو base64 صح، اعتبرها نص
-                  const toWrite = fileBuf.length > 0 && Buffer.from(fileBuf).toString('base64').replace(/=+$/, '') === String(val).replace(/=+$/, '') ? fileBuf : Buffer.from(String(val), 'utf-8')
-                  fs.writeFileSync(path.join(sessionDir, path.basename(name)), toWrite)
-                  count++
-                } catch {}
-              }
-              if (count > 0 && fs.existsSync(localCredsPath)) {
-                console.log(chalk.green(`✅ تم استعادة ${count} ملف جلسة من SESSION_B64 (JSON Map).`))
-                return true
-              }
-            }
-            // هو نفسه creds.json
-            if (parsed && (parsed.creds || parsed.me || parsed.account || parsed.signalRepository)) {
-              fs.writeFileSync(localCredsPath, text, 'utf-8')
-              console.log(chalk.green('✅ تم استعادة creds.json من SESSION_B64 (JSON).'))
-              return true
-            }
-          } catch {
-            // مو JSON، اعتبر النص نفسه creds.json
-            if (text.includes('creds') || text.includes('me') || text.startsWith('{')) {
-              fs.writeFileSync(localCredsPath, text, 'utf-8')
-              console.log(chalk.green('✅ تم استعادة creds.json من SESSION_B64 (نص خام).'))
-              return true
-            }
-          }
-        }
-      }
-    }
-
-    // --- الحالة 3: SESSION_DATA القديم ---
-    if (rawData && !fs.existsSync(localCredsPath)) {
-      // لو كان base64، فكه، لو كان JSON مباشرة اكتبه
-      let toWrite = rawData
-      try {
-        const decoded = Buffer.from(rawData, 'base64').toString('utf-8')
-        if (decoded.trim().startsWith('{')) toWrite = decoded
-      } catch {}
-      fs.writeFileSync(localCredsPath, toWrite, 'utf-8')
-      console.log(chalk.green('✅ تم تحميل الجلسة من متغير البيئة SESSION_DATA لعدم وجود ملف اتصال محلي.'))
-      return true
-    }
-
-    return false
-  } catch (e) {
-    console.log(chalk.red('⚠️ خطأ في استعادة الجلسة من متغير البيئة: ' + e.message))
-    return false
   }
 }
 
@@ -506,6 +406,7 @@ function restoreSessionFromEnv() {
 try {
   fs.mkdirSync(sessionDir, { recursive: true })
 
+  // ترحيل الجلسة القديمة إلى المسار الموحد مرة واحدة، دون حذف الأصل.
   const legacySessionDir = path.join(__dirname, global.authFile)
   const localCredsPath = path.join(sessionDir, 'creds.json')
   if (!fs.existsSync(localCredsPath) && fs.existsSync(path.join(legacySessionDir, 'creds.json'))) {
@@ -518,16 +419,14 @@ try {
     console.log(chalk.green('✅ تم نقل نسخة من الجلسة القديمة إلى مجلد ملف_الاتصال مع الحفاظ على الأصل.'))
   }
 
-  // الجديد: استعادة من SESSION_B64 / SESSION_DATA
-  const restored = restoreSessionFromEnv()
-
-  if (!restored && !fs.existsSync(localCredsPath) && process.env.SESSION_DATA?.trim()) {
+  if (!fs.existsSync(localCredsPath) && process.env.SESSION_DATA?.trim()) {
     fs.writeFileSync(localCredsPath, process.env.SESSION_DATA, 'utf-8')
     console.log(chalk.green('✅ تم تحميل الجلسة من متغير البيئة لعدم وجود ملف اتصال محلي.'))
-  } else if (!restored) {
+  } else {
     console.log(chalk.gray('ℹ️ سيتم استخدام مجلد ملف_الاتصال كمسار موحد لملفات الجلسة المحلية.'))
   }
 
+  // تقليص ملفات الجلسة عند البدء إذا تجاوزت 5000 ملف
   trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES).catch(() => {})
 } catch (e) {
   console.log(chalk.red('⚠️ خطأ في معالجة مسار الجلسة: ' + e.message))
@@ -666,18 +565,23 @@ const backupCreds = async () => {
   }
 }
 
+// عند تسجيل الخروج الصريح فقط: نحفظ مجلد المصادقة كاملاً ثم نبدأ مجلداً جديداً.
+// لا نستخدم هذا الإجراء مع انقطاع الشبكة أو connectionReplaced أو أخطاء 405.
 async function archiveLoggedOutSession() {
   try {
     if (currentAuthStore?.flush) await currentAuthStore.flush()
   } catch (error) {
     console.warn(chalk.yellow('⚠️ تعذر تفريغ بعض بيانات الجلسة قبل الأرشفة:'), error?.message || error)
   }
+
   fs.mkdirSync(respaldoDir, { recursive: true })
   const archiveRoot = path.join(respaldoDir, 'LoggedOutSessions')
   fs.mkdirSync(archiveRoot, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const archivePath = path.join(archiveRoot, `session-${stamp}`)
+
   if (fs.existsSync(sessionDir)) {
+    // rename يحفظ كل ملفات creds/keys معاً، ولا يترك نسخة جزئية.
     fs.renameSync(sessionDir, archivePath)
   }
   fs.mkdirSync(sessionDir, { recursive: true })
@@ -811,6 +715,7 @@ async function _quickTest() {
     spawn('gm'),
     spawn('find', ['--version'])
   ]
+
   const test = await Promise.all(
     procs.map((p) =>
       Promise.race([
@@ -823,6 +728,7 @@ async function _quickTest() {
       ])
     )
   )
+
   const [ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find] = test
   const s = (global.support = { ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find })
   Object.freeze(global.support)
@@ -843,6 +749,7 @@ async function filesInit() {
       const module = await import(file)
       global.plugins[filename] = module.default || module
     } catch (e) {
+      // لا تستخدم conn هنا: قد لا يكون الاتصال قد أُنشئ بعد أثناء تحميل الإضافات.
       const pluginError = e?.stack || e?.message || e
       console.error(`[PLUGIN LOAD ERROR] ${filename}:`, pluginError)
       global.conn?.logger?.error?.(`[PLUGIN LOAD ERROR] ${filename}: ${pluginError}`)
@@ -903,20 +810,26 @@ async function connectionUpdate(update) {
   const { connection, lastDisconnect, isNewLogin, qr } = update
   global.stopped = connection
   if (isNewLogin && global.conn) global.conn.isInit = true
+
   if (connection === 'connecting') {
     connectionOpen = false
     console.log(chalk.yellow('🔄 Connecting to WhatsApp...'))
   }
+
   if (connection === 'close' && !existsSync(path.join(sessionDir, 'creds.json'))) {
     if (!printingNoConn) {
       printingNoConn = true
       await logCritical(chalk.bold.redBright('⚠️ لا توجد بيانات جلسة محلية؛ يلزم إعداد ربط أولي فقط إذا كانت هذه أول مرة تشغيل.'))
-      setTimeout(() => { printingNoConn = false }, 1500)
+      setTimeout(() => {
+        printingNoConn = false
+      }, 1500)
     }
   }
+
   if ((qr != 0 && qr != undefined) || process.argv.includes('qr')) {
     console.log(chalk.bold.yellow('Scan QR Code with WhatsApp'))
   }
+
   if (connection === 'open') {
     connectionOpen = true
     authRejected = false
@@ -924,18 +837,24 @@ async function connectionUpdate(update) {
     console.log(chalk.green.bold('\n╭──────────────────────────────╮'))
     console.log(chalk.green.bold('│   🟢 ARTHUR BOT IS ONLINE     │'))
     console.log(chalk.green.bold('╰──────────────────────────────╯\n'))
+
     try {
       if (global.conn?.user?.id) {
         global.conn.mainBotNumber = global.conn.user.id
         global.conn.__mainBotNumber = global.conn.user.id
       }
     } catch {}
+
     setTimeout(reconnectSubBots, 5000)
+
     try {
       const restartFile = path.join(dataDir, 'restart.json')
       if (fs.existsSync(restartFile)) {
         let restartData = null
-        try { restartData = JSON.parse(fs.readFileSync(restartFile, 'utf-8')) } catch {}
+        try {
+          restartData = JSON.parse(fs.readFileSync(restartFile, 'utf-8'))
+        } catch {}
+
         if (restartData?.jid) {
           const restartText =
             restartData.message ||
@@ -944,16 +863,22 @@ async function connectionUpdate(update) {
               '*║ 🚀 تمت إعادة تشغيل النواة بنجاح*\n' +
               '*║ تم التشغيل والاتصال بالخادم ✅*\n' +
               '*◇❐ ═━━╾ 🩸 ╼━━═ ❐◇*'
-          try { await global.conn.sendMessage(restartData.jid, { text: restartText }) } catch (error) {
+          try {
+            await global.conn.sendMessage(restartData.jid, { text: restartText })
+          } catch (error) {
             console.error(chalk.yellow('⚠️ Restart notification failed:'), error?.message || error)
           }
         }
-        try { fs.unlinkSync(restartFile) } catch {}
+
+        try {
+          fs.unlinkSync(restartFile)
+        } catch {}
       }
     } catch (error) {
       console.error(chalk.yellow('⚠️ Restart-file processing failed:'), error?.message || error)
     }
   }
+
   if (connection === 'close') {
     connectionOpen = false
     const rawStatusCode =
@@ -964,7 +889,12 @@ async function connectionUpdate(update) {
     const errorName = lastDisconnect?.error?.name || 'UnknownError'
     const closeReason = statusCode ?? errorMessage ?? 'UNKNOWN'
     const reason = new Boom(lastDisconnect?.error)?.output?.statusCode
+
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
+
+    // لا يكفي رقم 401 وحده لإعلان تسجيل الخروج:
+    // بعض إصدارات/مسارات واتساب تعيد 401 برسالة عامة مثل Connection Failure.
+    // لا نبدأ ربطاً جديداً إلا عند وجود دليل صريح إضافي على logout.
     const errorData = lastDisconnect?.error?.data
     const errorOutput = lastDisconnect?.error?.output
     const logoutEvidenceText = [
@@ -980,11 +910,16 @@ async function connectionUpdate(update) {
       errorOutput?.payload?.message,
       errorOutput?.payload?.error
     ].filter(Boolean).join(' ').toLowerCase()
+
     const hasExplicitLogoutEvidence =
       /logged[\s_-]*out|device[\s_-]*(?:removed|unlinked)|account[\s_-]*removed|phone[\s_-]*removed/.test(logoutEvidenceText)
+
     const isExplicitLogout =
       statusCode === DisconnectReason.loggedOut &&
       hasExplicitLogoutEvidence
+
+    // 401 مبهم: احتفظ بملفات الجلسة كما هي وأعد الاتصال بها.
+    // لا أرشفة، لا حذف، ولا طلب QR/Pairing بناءً على Connection Failure فقط.
     if (statusCode === DisconnectReason.loggedOut && !hasExplicitLogoutEvidence) {
       authRejected = false
       console.log(chalk.yellow(
@@ -995,12 +930,14 @@ async function connectionUpdate(update) {
         `🔎 401 diagnostic: name=${errorName}; message=${errorMessage || 'n/a'}; ` +
         `data=${typeof errorData === 'string' ? errorData : JSON.stringify(errorData ?? {})}`
       ))
+
       if (isShuttingDown || reconnectTimer) return
       if (currentSock === global.conn) {
         currentSock = null
         currentAuthStore = null
       }
       if (global.sock === global.conn) global.sock = null
+
       reconnectTimer = setTimeout(async () => {
         reconnectTimer = null
         if (isShuttingDown) return
@@ -1009,6 +946,7 @@ async function connectionUpdate(update) {
       }, 8000)
       return
     }
+
     if (isExplicitLogout) {
       connectionOpen = false
       authRejected = true
@@ -1019,6 +957,7 @@ async function connectionUpdate(update) {
       relinkAfterLogoutStarted = true
       console.log(chalk.red.bold('🚪 تم اكتشاف تسجيل خروج الجلسة من واتساب (loggedOut / 401).'))
       console.log(chalk.yellow('🛡️ سيتم أرشفة الجلسة القديمة كاملة ثم طلب ربط جديد مرة واحدة.'))
+
       try {
         await archiveLoggedOutSession()
       } catch (archiveError) {
@@ -1026,10 +965,12 @@ async function connectionUpdate(update) {
         authRejected = true
         return
       }
+
       if (currentSock === global.conn) currentSock = null
       if (global.sock === global.conn) global.sock = null
       currentAuthStore = null
       authRejected = false
+
       if (!isShuttingDown && !reconnectTimer) {
         reconnectTimer = setTimeout(async () => {
           reconnectTimer = null
@@ -1040,6 +981,8 @@ async function connectionUpdate(update) {
       }
       return
     }
+
+    // Connection Failure ليست دليلاً على 405؛ افحص كود الحالة الفعلي فقط.
     if (statusCode === 405 || errorMessage.includes('405')) {
       console.log(chalk.yellow('⚠️ [405] رفض مؤقت/نسخة واتساب؛ إعادة المحاولة دون لمس ملفات الجلسة...'))
       if (isShuttingDown || reconnectTimer) return
@@ -1051,7 +994,9 @@ async function connectionUpdate(update) {
       }, 5000)
       return
     }
+
     if (reason === DisconnectReason.connectionClosed || reason === DisconnectReason.connectionLost) {
+      // لا تسترجع creds.json قديماً عند انقطاع الشبكة؛ اترك مفاتيح الجلسة الحالية كما هي.
       console.log(chalk.bold.magentaBright('انقطع الاتصال مؤقتاً؛ سيتم الحفاظ على الجلسة الحالية وإعادة الاتصال.'))
     } else if (reason === DisconnectReason.badSession) {
       console.log(chalk.bold.yellowBright('⚠️ Bad session من Baileys؛ لم يتم اعتبارها تسجيل خروج ولم يتم حذف بيانات الربط.'))
@@ -1062,11 +1007,14 @@ async function connectionUpdate(update) {
     } else if (reason === DisconnectReason.timedOut) {
       console.log(chalk.bold.yellowBright('Connection timed out'))
     }
+
     if (isShuttingDown) {
       if (currentSock === global.conn) currentSock = null
       return
     }
+
     if (reconnectTimer) return
+
     if (currentSock === global.conn) {
       currentSock = null
       currentAuthStore = null
@@ -1074,6 +1022,7 @@ async function connectionUpdate(update) {
     if (global.sock === global.conn) {
       global.sock = null
     }
+
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null
       if (isShuttingDown) return
@@ -1091,15 +1040,19 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
   } catch (e) {
     console.error(e)
   }
+
   if (restatConn && global.conn && connectionOptions) {
     const oldChats = global.conn.chats
-    try { global.conn.ws?.close?.() } catch {}
+    try {
+      global.conn.ws?.close?.()
+    } catch {}
     global.conn.ev?.removeAllListeners?.()
     global.conn = makeWASocket(connectionOptions, { chats: oldChats })
     currentSock = global.conn
     global.sock = global.conn
     isInit = true
   }
+
   if (!isInit && global.conn) {
     safeOff('messages.upsert', global.conn.handler)
     safeOff('group-participants.update', global.conn.participantsUpdate)
@@ -1109,7 +1062,9 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
     safeOff('connection.update', global.conn.connectionUpdate)
     safeOff('creds.update', global.conn.credsUpdate)
   }
+
   if (!global.conn) return true
+
   global.conn.welcome = 'Welcome to the group!'
   global.conn.bye = 'Goodbye!'
   global.conn.spromote = 'في حد بقا ادمن'
@@ -1118,6 +1073,7 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
   global.conn.sSubject = 'Group name has been updated'
   global.conn.sIcon = 'Group icon has been updated'
   global.conn.sRevoke = 'Group link has been revoked'
+
   const saveCredsFn = authStore?.saveCreds || currentAuthStore?.saveCreds || (() => {})
   global.conn.handler = handler.handler.bind(global.conn)
   global.conn.participantsUpdate = handler.participantsUpdate.bind(global.conn)
@@ -1126,6 +1082,7 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
   global.conn.onCall = handler.callUpdate.bind(global.conn)
   global.conn.connectionUpdate = connectionUpdate.bind(global.conn)
   global.conn.credsUpdate = saveCredsFn.bind(global.conn, true)
+
   safeOn('messages.upsert', global.conn.handler)
   safeOn('group-participants.update', global.conn.participantsUpdate)
   safeOn('groups.update', global.conn.groupsUpdate)
@@ -1133,6 +1090,7 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
   safeOn('call', global.conn.onCall)
   safeOn('connection.update', global.conn.connectionUpdate)
   safeOn('creds.update', global.conn.credsUpdate)
+
   isInit = false
   return true
 }
@@ -1154,15 +1112,19 @@ async function startBot() {
     console.log(chalk.yellow('⚠️ Existing socket is already connected. Skipping duplicate socket.'))
     return
   }
+
   isStarting = true
   connectionOpen = false
   clearReconnectTimer()
+
   try {
     if (!fs.existsSync(global.rutaJadiBot)) fs.mkdirSync(global.rutaJadiBot, { recursive: true })
     if (!fs.existsSync(respaldoDir)) fs.mkdirSync(respaldoDir, { recursive: true })
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
     if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true })
+
     await trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES)
+
     const gold = chalk.hex('#D4AF37')
     const blood = chalk.hex('#B32632')
     console.log(gold('╔══════════════════════════════════════════════╗'))
@@ -1170,12 +1132,20 @@ async function startBot() {
     console.log(gold('╟──────────────────────────────────────────────╢'))
     console.log(gold('║') + chalk.gray('              CORE SESSION INITIALIZING       ') + gold('║'))
     console.log(gold('╚══════════════════════════════════════════════╝\n'))
+
+    // المسار الموحد: Baileys يكتب ملفات الاتصال محلياً هنا ويحفظها في الكاش عبر الـ Workflow.
     const authStore = await useMultiFileAuthState(sessionDir)
+
     currentAuthStore = authStore
     const { state, saveCreds } = authStore
+
     const msgRetryCounterMap = new Map()
     const msgRetryCounterCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
     const userDevicesCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
+
+    // ✦ الحل: جيب النسخة من واتساب ويب نفسه، مو من ريبو Baileys القديم ✦
+    // fetchLatestBaileysVersion كان يرجع 2.3000.1043857760 القديمة كل مرة
+    // fetchLatestWaWebVersion يجيبها من web.whatsapp.com/sw.js وهي الحية
     let version
     try {
       let latestVersion = null
@@ -1197,13 +1167,16 @@ async function startBot() {
         throw new Error('no fresh version')
       }
     } catch {
+      // احتياطي أجدد من القديمة - نسخة واتساب ويب الحية
       version = [2, 3000, 1056109635]
       console.log(chalk.yellow(`⚠️ Could not fetch fresh WaWeb version. Using fallback: ${version.join('.')}`))
     }
+
     let phoneNumber = global.botNumberCode
     const methodCodeQR = process.argv.includes('qr')
     const methodCode = !!phoneNumber || process.argv.includes('code')
     const MethodMobile = process.argv.includes('mobile')
+
     let opcion
     if (methodCodeQR) opcion = '1'
     if (!state.creds.registered && !methodCodeQR && !methodCode && !process.env.PAIRING_NUMBER && !process.stdin.isTTY) {
@@ -1219,6 +1192,7 @@ async function startBot() {
         if (!/^[1-2]$/.test(opcion)) console.log(chalk.bold.redBright('Invalid option, choose 1 or 2'))
       } while (opcion !== '1' && opcion !== '2')
     }
+
     const connectionOptions = {
       ...(version ? { version } : {}),
       logger: pino({ level: 'silent' }),
@@ -1250,11 +1224,13 @@ async function startBot() {
       maxRetries: 5,
       cachedGroupMetadata: (jid) => global.conn?.chats?.[jid] ?? {}
     }
+
     global.conn = makeWASocket(connectionOptions)
     currentSock = global.conn
     global.sock = global.conn
     global.conn.isInit = false
     global.conn.well = false
+
     if (!state.creds.registered && (opcion === '2' || methodCode || process.env.PAIRING_NUMBER)) {
       opcion = '2'
       let addNumber = ''
@@ -1270,6 +1246,7 @@ async function startBot() {
         } while (!(await isValidPhoneNumber(phoneNumber)))
         addNumber = phoneNumber.replace(/\D/g, '')
       }
+
       if (addNumber) {
         setTimeout(async () => {
           try {
@@ -1288,7 +1265,9 @@ async function startBot() {
         }, 5000)
       }
     }
+
     await global.reloadHandler(false, connectionOptions, authStore)
+
     if (global.gataJadibts) {
       const readRutaJadiBot = fs.readdirSync(global.rutaJadiBot)
       if (readRutaJadiBot.length > 0) {
@@ -1354,6 +1333,9 @@ setInterval(async () => {
   console.log(chalk.bold.cyanBright('[🧹] Temporary files cleaned'))
 }, 1000 * 60 * 3)
 
+// Authentication/pre-key files are intentionally not auto-pruned.
+// Removing old keys without Baileys lifecycle knowledge can invalidate a session.
+
 process.on('unhandledRejection', (error) => {
   console.error(chalk.red('❌ Unhandled rejection:'), error?.stack || error?.message || error)
 })
@@ -1366,14 +1348,30 @@ async function gracefulShutdown(signal) {
   if (isShuttingDown) return
   isShuttingDown = true
   console.log(chalk.yellow(`\n🛑 ${signal} received. Shutting down ARTHUR BOT...`))
+
   clearReconnectTimer()
-  try { clearInterval(liveClock) } catch {}
-  try { await new Promise((resolve) => keepAliveServer.close(() => resolve())) } catch {}
-  try { if (global.db?.data) await global.db.save() } catch {}
-  try { await trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES) } catch {}
-  try { if (currentAuthStore?.flush) await currentAuthStore.flush() } catch (error) {
+  try {
+    clearInterval(liveClock)
+  } catch {}
+
+  try {
+    await new Promise((resolve) => keepAliveServer.close(() => resolve()))
+  } catch {}
+
+  try {
+    if (global.db?.data) await global.db.save()
+  } catch {}
+
+  try {
+    await trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES)
+  } catch {}
+
+  try {
+    if (currentAuthStore?.flush) await currentAuthStore.flush()
+  } catch (error) {
     console.error(chalk.red('❌ Final session flush failed:'), error?.message || error)
   }
+
   try {
     if (currentSock?.ws && typeof currentSock.ws.close === 'function') {
       currentSock.ws.close()
@@ -1381,6 +1379,7 @@ async function gracefulShutdown(signal) {
     currentSock = null
     if (global.sock) global.sock = null
   } catch {}
+
   console.log(chalk.green('✅ ARTHUR BOT shutdown complete.'))
   process.exit(0)
 }
@@ -1394,3 +1393,7 @@ _quickTest()
     return startBot()
   })
   .catch(console.error)
+
+// Do not re-import the entire entry point on file changes: that would create
+// duplicate sockets, timers and process listeners. Plugin/handler hot reload
+// remains enabled through the existing plugin watcher and reloadHandler().
