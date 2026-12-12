@@ -1212,7 +1212,7 @@ async function startBot() {
             console.log(chalk.yellow('⏳ Waiting 5 seconds before requesting code...'))
             await delay(5000)
             console.log(chalk.yellow(`📤 Requesting pairing code for: ${addNumber}`))
-            let codeBot = await global.conn.requestPairingCode(addNumber, 'ABCD1234')
+            let codeBot = await global.conn.requestPairingCode(addNumber, 'ARTHUR78')
             codeBot = codeBot?.match(/.{1,4}/g)?.join('-') || codeBot
             console.log('\n' + chalk.bold.white(chalk.bgMagenta('  PAIRING CODE  ')))
             console.log(chalk.bold.white(chalk.bgWhite(chalk.black(`  ${codeBot}  `))) + '\n')
