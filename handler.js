@@ -191,7 +191,7 @@ export async function handler(chatUpdate) {
         )
 
         const isROwner =
-            global.owner.some(n => n === m.sender || n + '@lid' === m.sender || n + '@s.whatsapp.net' === m.sender) ||
+            (global.owner || []).some(n => n === m.sender || n + '@lid' === m.sender || n + '@s.whatsapp.net' === m.sender) ||
             isBotNumber
         const isOwner = isROwner
         const isPrems = isROwner || (global.db.data.users[m.sender]?.premiumTime > 0)
@@ -306,7 +306,7 @@ export async function handler(chatUpdate) {
                 }
             }
 
-            if (!opts['restrict'] && plugin.tags?.includes('admin')) continue
+            if (opts['restrict'] && plugin.tags?.includes('admin')) continue
 
             const str2Regex = (str) => str.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&')
             let _prefix = plugin.customPrefix ? plugin.customPrefix : this.prefix ? this.prefix : prefix
@@ -337,7 +337,9 @@ export async function handler(chatUpdate) {
                 if (beforeResult) continue
             }
 
-            if (typeof plugin !== 'function') continue
+            // يقبل function و object - بدون تخريب
+            const pluginFn = typeof plugin === 'function' ? plugin : (plugin.handler || plugin.default || plugin.execute || plugin.run)
+            if (typeof pluginFn !== 'function') continue
             if (!match) continue
 
             usedPrefix = (match[0] || [])[0] || ''
@@ -413,7 +415,7 @@ export async function handler(chatUpdate) {
             }
 
             try {
-                await plugin.call(this, m, extra)
+                await pluginFn.call(this, m, extra)
             } catch (e) {
                 m.error = e
                 console.error(e)
