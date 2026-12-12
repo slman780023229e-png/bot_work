@@ -35,7 +35,7 @@ global.packname = '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓'
 global.multiplier = 85
 
 // اكتب رقمك هنا الي تريد تربط بي البوت من دون + او فواصل 
-global.botNumberCode = "967780023229"
+global.botNumberCode = "96783028397"
 
 // روابط  السوشيال ميديا بتاعتي 
 global.yt = 'https://'
