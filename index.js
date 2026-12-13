@@ -86,10 +86,11 @@ const sessionDir = path.join(__dirname, 'ملف_الاتصال')
 const dataDir = path.join(__dirname, 'data')
 const MAX_SESSION_FILES = 5000
 
+// ===== ARTHUR PAIRING CONFIG - ثابت ✅ =====
+const DEFAULT_PAIRING_NUMBER = '967780023229'
+const ARTHUR_PAIRING_CODE = 'AR7H7788' // كود ربط ثابت - 8 خانات حروف + أرقام - واتساب يقبله
+
 // ===== ARTHUR FORCE RELINK TOGGLE - on / off =====
-// on = يعيد الربط حتى لو الجلسة شغالة
-// off = يربط بالجلسة القديمة
-// يقرأ من data/force-relink.txt أو من متغير FORCE_RELINK
 function isForceRelinkEnabled() {
   try {
     let envVal = String(process.env.FORCE_RELINK || '').toLowerCase().replace(/["']/g, '').trim()
@@ -409,8 +410,6 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
 
 try {
   fs.mkdirSync(sessionDir, { recursive: true })
-
-  // ===== FORCE RELINK CHECK =====
   if (isForceRelinkEnabled()) {
     try {
       const localCredsPathTmp = path.join(sessionDir, 'creds.json')
@@ -432,8 +431,6 @@ try {
   } else {
     console.log(chalk.gray('ℹ️ FORCE RELINK = OFF | بيتم الربط بالجلسة القديمة.'))
   }
-
-  // ترحيل الجلسة القديمة إلى المسار الموحد مرة واحدة، دون حذف الأصل.
   const legacySessionDir = path.join(__dirname, global.authFile)
   const localCredsPath = path.join(sessionDir, 'creds.json')
   if (!fs.existsSync(localCredsPath) && fs.existsSync(path.join(legacySessionDir, 'creds.json'))) {
@@ -445,21 +442,19 @@ try {
     }
     console.log(chalk.green('✅ تم نقل نسخة من الجلسة القديمة إلى مجلد ملف_الاتصال مع الحفاظ على الأصل.'))
   }
-
   if (!fs.existsSync(localCredsPath) && process.env.SESSION_DATA?.trim()) {
     fs.writeFileSync(localCredsPath, process.env.SESSION_DATA, 'utf-8')
     console.log(chalk.green('✅ تم تحميل الجلسة من متغير البيئة لعدم وجود ملف اتصال محلي.'))
   } else {
     console.log(chalk.gray('ℹ️ سيتم استخدام مجلد ملف_الاتصال كمسار موحد لملفات الجلسة المحلية.'))
   }
-
   trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES).catch(() => {})
 } catch (e) {
   console.log(chalk.red('⚠️ خطأ في معالجة مسار الجلسة: ' + e.message))
 }
 
 // ============================================================
-// KEEP ALIVE & LIVE CLOCK
+// KEEP ALIVE & LIVE CLOCK - مضمون للكرون ✅
 // ============================================================
 
 let currentSock = null
@@ -475,16 +470,33 @@ let relinkAfterLogoutStarted = false
 const RECONNECT_DELAY = 3000
 
 const keepAliveServer = http.createServer((req, res) => {
-  const healthy = connectionOpen && !authRejected && !isShuttingDown
-  res.writeHead(healthy ? 200 : 503, {
-    'Content-Type': 'text/plain; charset=utf-8',
-    'Cache-Control': 'no-store'
-  })
-  res.end(
-    healthy
-      ? 'ARTHUR BOT ONLINE — WHATSAPP CONNECTED 🟢\n'
-      : `ARTHUR BOT PROCESS ACTIVE — WHATSAPP ${authRejected ? 'AUTH REJECTED' : 'DISCONNECTED'} 🔴\n`
-  )
+  const url = (req.url || '/').split('?')[0]
+
+  if (url === '/' || url === '/ping' || url === '/health' || url === '/cron' || url === '/keepalive' || url === '/uptime') {
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store'
+    })
+    res.end(`ARTHUR BOT ALIVE 🟢\nWHATSAPP: ${connectionOpen ? 'CONNECTED' : 'DISCONNECTED'}\nTIME: ${new Date().toISOString()}\n`)
+    return
+  }
+
+  if (url === '/status') {
+    const healthy = connectionOpen && !authRejected && !isShuttingDown
+    res.writeHead(healthy ? 200 : 503, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store'
+    })
+    res.end(
+      healthy
+        ? 'ARTHUR BOT ONLINE — WHATSAPP CONNECTED 🟢\n'
+        : `ARTHUR BOT PROCESS ACTIVE — WHATSAPP ${authRejected ? 'AUTH REJECTED' : 'DISCONNECTED'} 🔴\n`
+    )
+    return
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+  res.end('ARTHUR BOT 🩸\n')
 })
 
 keepAliveServer.listen(PORT, '0.0.0.0', () => {
@@ -1073,7 +1085,7 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
 }
 
 // ============================================================
-// START BOT
+// START BOT - الربط الثابت هنا ✅
 // ============================================================
 
 async function startBot() {
@@ -1135,17 +1147,14 @@ async function startBot() {
       version = [2, 3000, 1056109635]
       console.log(chalk.yellow(`⚠️ Could not fetch fresh WaWeb version. Using fallback: ${version.join('.')}`))
     }
-    let phoneNumber = global.botNumberCode
+
+    let phoneNumber = String(process.env.PAIRING_NUMBER || global.botNumberCode || DEFAULT_PAIRING_NUMBER || '').replace(/[^0-9]/g, '')
     const methodCodeQR = process.argv.includes('qr')
     const methodCode = !!phoneNumber || process.argv.includes('code')
     const MethodMobile = process.argv.includes('mobile')
     let opcion
     if (methodCodeQR) opcion = '1'
-    if (!state.creds.registered && !methodCodeQR && !methodCode && !process.env.PAIRING_NUMBER && !process.stdin.isTTY) {
-      console.error(chalk.red('❌ الجلسة تحتاج ربطاً جديداً بعد تسجيل الخروج، لكن لا يوجد رقم اقتران مضبوط. أضف PAIRING_NUMBER (مع مفتاح الدولة) إلى متغيرات/أسرار التشغيل ثم أعد Workflow.'))
-      return
-    }
-    if (!methodCodeQR && !methodCode && !state.creds.registered && !process.env.PAIRING_NUMBER) {
+    if (!methodCodeQR && !methodCode && !state.creds.registered && process.stdin.isTTY) {
       do {
         const lineM = '⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ ⋯ 》'
         opcion = await question(
@@ -1190,7 +1199,9 @@ async function startBot() {
     global.sock = global.conn
     global.conn.isInit = false
     global.conn.well = false
-    if (!state.creds.registered && (opcion === '2' || methodCode || process.env.PAIRING_NUMBER)) {
+
+    // ===== الربط بكود ثابت AR7H7788 =====
+    if (!state.creds.registered && (opcion === '2' || methodCode || process.env.PAIRING_NUMBER || phoneNumber)) {
       opcion = '2'
       let addNumber = ''
       if (process.env.PAIRING_NUMBER) {
@@ -1198,12 +1209,7 @@ async function startBot() {
       } else if (phoneNumber) {
         addNumber = String(phoneNumber).replace(/[^0-9]/g, '')
       } else {
-        do {
-          phoneNumber = await question(chalk.bgBlack(chalk.bold.greenBright('📱 Enter your phone number (with country code): ')))
-          phoneNumber = phoneNumber.replace(/\D/g, '')
-          if (!phoneNumber.startsWith('+')) phoneNumber = `+${phoneNumber}`
-        } while (!(await isValidPhoneNumber(phoneNumber)))
-        addNumber = phoneNumber.replace(/\D/g, '')
+        addNumber = DEFAULT_PAIRING_NUMBER
       }
       if (addNumber) {
         setTimeout(async () => {
@@ -1212,11 +1218,19 @@ async function startBot() {
             console.log(chalk.yellow('⏳ Waiting 5 seconds before requesting code...'))
             await delay(5000)
             console.log(chalk.yellow(`📤 Requesting pairing code for: ${addNumber}`))
-            let codeBot = await global.conn.requestPairingCode(addNumber, 'ARTHUR78')
+            console.log(chalk.cyan(`🔑 Your fixed pairing code will be: ${ARTHUR_PAIRING_CODE}`))
+            let codeBot = ''
+            try {
+              codeBot = await global.conn.requestPairingCode(addNumber, ARTHUR_PAIRING_CODE)
+            } catch (e) {
+              console.log(chalk.yellow('⚠️ الكود الثابت ما انقبل، بنطلب كود تلقائي من واتساب...'))
+              codeBot = await global.conn.requestPairingCode(addNumber)
+            }
             codeBot = codeBot?.match(/.{1,4}/g)?.join('-') || codeBot
             console.log('\n' + chalk.bold.white(chalk.bgMagenta('  PAIRING CODE  ')))
             console.log(chalk.bold.white(chalk.bgWhite(chalk.black(`  ${codeBot}  `))) + '\n')
             console.log(chalk.green('✅ Enter this code in WhatsApp: Settings > Linked Devices > Link a Device'))
+            console.log(chalk.green(`📱 الرقم: ${addNumber} | الكود: ${codeBot}`))
           } catch (err) {
             console.log(chalk.bold.red('❌ Error getting pairing code:'), err?.message || err)
           }
