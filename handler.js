@@ -1,12 +1,13 @@
 // handler.js
-// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - المعالج الرئيسي 🚀
+// ✧ ARTHUR BOT - المعالج الرئيسي - نسخة كاملة نظيفة
+// ✦ يقرأ حالة المود من developer.json
 
 import { generateWAMessageFromContent } from '@whiskeysockets/baileys'
 import { smsg } from './core/Prototype_core.js'
 import { format } from 'util'
 import { fileURLToPath } from 'url'
 import path, { join } from 'path'
-import { unwatchFile, watchFile } from 'fs'
+import { unwatchFile, watchFile, readFileSync, existsSync } from 'fs'
 import chalk from 'chalk'
 import fetch from 'node-fetch'
 
@@ -16,9 +17,49 @@ const { proto } = baileys
 const isNumber = (x) => typeof x === 'number' && !isNaN(x)
 const delay = (ms) => isNumber(ms) && new Promise((resolve) => setTimeout(resolve, ms))
 
+// ═══════════════════════════════════════
+// ✦ قراءة حالة المود من developer.json
+// ═══════════════════════════════════════
+let devModeCache = false
+let devModeCacheTime = 0
+function getDevMode() {
+    try {
+        const now = Date.now()
+        // كاش 2 ثانية عشان ما يقرأ الملف كل رسالة
+        if (now - devModeCacheTime < 2000) return devModeCache
+        const devPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'developer.json')
+        if (!existsSync(devPath)) {
+            devModeCache = false
+            devModeCacheTime = now
+            return false
+        }
+        const data = JSON.parse(readFileSync(devPath, 'utf-8'))
+        devModeCache = data.self === true
+        devModeCacheTime = now
+        return devModeCache
+    } catch { return devModeCache }
+}
+
+// ═══════════════════════════════════════
+// ✦ حماية سبام خفيفة
+// ═══════════════════════════════════════
+if (!global.spamMap) global.spamMap = new Map()
+function isSpamming(sender) {
+    const now = Date.now()
+    let arr = global.spamMap.get(sender) || []
+    arr = arr.filter(t => now - t < 5000)
+    arr.push(now)
+    global.spamMap.set(sender, arr)
+    return arr.length > 8
+}
+
+let isPushing = false
+
 export async function handler(chatUpdate) {
     if (!this.pushMessage) {
         this.pushMessage = async (messages) => {
+            if (isPushing) return
+            isPushing = true
             try {
                 if (!Array.isArray(messages)) messages = [messages]
                 for (const message of messages) {
@@ -27,52 +68,43 @@ export async function handler(chatUpdate) {
                     }
                 }
             } catch (e) {
-                console.error('[ARTHUR BOT-pushMessage] Error:', e)
+                console.error('[pushMessage]', e)
+            } finally {
+                setTimeout(() => { isPushing = false }, 100)
             }
         }
     }
 
     this.msgqueque = this.msgqueque || []
     this.uptime = this.uptime || Date.now()
-
     if (!chatUpdate) return
     if (!chatUpdate?.messages) return
 
-    try {
-        await this.pushMessage(chatUpdate.messages).catch(console.error)
-    } catch (e) {
-        console.error('[ARTHUR BOT-pushMessage] Failed:', e)
-    }
+    try { await this.pushMessage(chatUpdate.messages).catch(() => {}) } catch {}
 
-    // ✦✦✦ مستمع عام للكل - هنا التعديل المهم ✦✦✦
-    // أي بلجن يسوي export لـ onUpsert أو listener بيشتغل هنا تلقائي
-    // بدون ما تعدل هذا الملف مرة ثانية في المستقبل
+    // مستمع عام - يشتغل دايماً، حتى في وضع المطورين
     try {
         for (let name in global.plugins) {
             let plugin = global.plugins[name]
             if (!plugin || plugin.disabled) continue
             const fn = plugin.onUpsert || plugin.listener
             if (typeof fn === 'function') {
-                try {
-                    await fn.call(this, { conn: this, chatUpdate, messages: chatUpdate.messages, type: chatUpdate.type })
-                } catch (e) {
-                    console.error(`[مستمع ${name}]`, e)
-                }
+                try { await fn.call(this, { conn: this, chatUpdate, messages: chatUpdate.messages, type: chatUpdate.type }) } catch {}
             }
         }
-    } catch (e) {
-        console.error('[مستمع عام خطأ]', e)
-    }
-    // ✦✦✦ نهاية المستمع العام ✦✦✦
+    } catch {}
 
     let m = chatUpdate.messages[chatUpdate.messages.length - 1]
     if (!m) return
-
     if (global.db.data == null) await global.loadDatabase()
 
     try {
         m = await smsg(this, m) || m
         if (!m) return
+
+        const senderIdOnly = String(m.sender || '').split('@')[0].split(':')[0]
+        const isBossSpamCheck = ['135974805860531', '233144431206490'].includes(senderIdOnly)
+        if (!isBossSpamCheck && !m.fromMe && isSpamming(m.sender)) return
 
         try {
             let user = global.db.data.users[m.sender]
@@ -84,18 +116,11 @@ export async function handler(chatUpdate) {
                 if (!('banned' in user)) user.banned = false
                 if (!('BannedReason' in user)) user.BannedReason = ''
             } else {
-                global.db.data.users[m.sender] = {
-                    name: m.name,
-                    premium: false,
-                    premiumTime: 0,
-                    banned: false,
-                    BannedReason: ''
-                }
+                global.db.data.users[m.sender] = { name: m.name, premium: false, premiumTime: 0, banned: false, BannedReason: '' }
             }
 
             let chat = global.db.data.chats[m.chat]
             if (typeof chat !== 'object') global.db.data.chats[m.chat] = {}
-
             if (chat) {
                 if (!('isBanned' in chat)) chat.isBanned = false
                 if (!('welcome' in chat)) chat.welcome = true
@@ -120,27 +145,9 @@ export async function handler(chatUpdate) {
                 if (!isNumber(chat.expired)) chat.expired = 0
             } else {
                 global.db.data.chats[m.chat] = {
-                    isBanned: false,
-                    welcome: true,
-                    detect: true,
-                    sWelcome: '',
-                    sBye: '',
-                    sPromote: '',
-                    sDemote: '',
-                    delete: false,
-                    stickers: false,
-                    autosticker: false,
-                    audios: false,
-                    reaction: true,
-                    viewonce: false,
-                    modoadmin: false,
-                    autorespond: true,
-                    game: true,
-                    game2: true,
-                    simi: false,
-                    primaryBot: null,
-                    antilink: false,
-                    expired: 0
+                    isBanned: false, welcome: true, detect: true, sWelcome: '', sBye: '', sPromote: '', sDemote: '',
+                    delete: false, stickers: false, autosticker: false, audios: false, reaction: true, viewonce: false,
+                    modoadmin: false, autorespond: true, game: true, game2: true, simi: false, primaryBot: null, antilink: false, expired: 0
                 }
             }
 
@@ -151,50 +158,24 @@ export async function handler(chatUpdate) {
                 if (!('autoread' in settings)) settings.autoread = false
                 if (!('restrict' in settings)) settings.restrict = false
                 if (!('jadibotmd' in settings)) settings.jadibotmd = true
-                if (!('prefix' in settings)) settings.prefix = opts['prefix'] || '*/i!#$%+£¢€¥^°=¶∆×÷π√✓©®&.\\-.@'
+                if (!('prefix' in settings)) settings.prefix = '.'
             } else {
-                global.db.data.settings[this.user.jid] = {
-                    self: false,
-                    autoread: false,
-                    restrict: false,
-                    jadibotmd: true,
-                    prefix: opts['prefix'] || '*/i!#$%+£¢€¥^°=¶∆×÷π√✓©®&.\\-.@'
-                }
+                global.db.data.settings[this.user.jid] = { self: false, autoread: false, restrict: false, jadibotmd: true, prefix: '.' }
             }
-        } catch (e) {
-            console.error(e)
-        }
+        } catch (e) { console.error(e) }
 
         var settings = global.db.data.settings[this.user.jid]
-        let prefix
-        const defaultPrefix = '*/i!#$%+£¢€¥^°=¶∆×÷π√✓©®&.\\-.@'
-        if (settings.prefix) {
-            if (settings.prefix.includes(',')) {
-                const prefixes = settings.prefix.split(',').map(p => p.trim())
-                prefix = new RegExp('^(' + prefixes.map(p => p.replace(/[|\\{}()[\]^$+*.\-\^]/g, '\\$&')).join('|') + ')')
-            } else if (settings.prefix === defaultPrefix) {
-                prefix = new RegExp('^[' + settings.prefix.replace(/[|\\{}()[\]^$+*.\-\^]/g, '\\$&') + ']')
-            } else {
-                prefix = new RegExp('^' + settings.prefix.replace(/[|\\{}()[\]^$+*.\-\^]/g, '\\$&'))
-            }
-        } else {
-            prefix = new RegExp('')
-        }
+        const prefix = /^\./
 
         const extractNum = (v) => String(v || '').split('@')[0].split(':')[0].replace(/\D/g, '')
         const senderNum = extractNum(m.sender)
         const botJidNum = extractNum(this.user?.jid || this.user?.id)
         const botLidNum = extractNum(this.user?.lid)
-        const isBotNumber = Boolean(
-            m.fromMe ||
-            (senderNum && (senderNum === botJidNum || (botLidNum && senderNum === botLidNum)))
-        )
+        const isBotNumber = Boolean(m.fromMe || (senderNum && (senderNum === botJidNum || (botLidNum && senderNum === botLidNum))))
 
-        const isROwner =
-            global.owner.some(n => n === m.sender || n + '@lid' === m.sender || n + '@s.whatsapp.net' === m.sender) ||
-            isBotNumber
+        const isROwner = (global.owner || []).includes(senderNum) || isBotNumber
         const isOwner = isROwner
-        const isPrems = isROwner || (global.db.data.users[m.sender]?.premiumTime > 0)
+        const isPrems = isROwner || (global.prems || []).includes(senderNum) || (global.db.data.users[m.sender]?.premiumTime > 0)
 
         if (m.id?.startsWith('EVO') || m.id?.startsWith('Lyru-') || m.id?.startsWith('EvoGlobalBot-') ||
             (m.id?.startsWith('BAE5') && m.id?.length === 16) || m.id?.startsWith('B24E') ||
@@ -203,13 +184,55 @@ export async function handler(chatUpdate) {
         }
 
         if (opts['nyimak']) return
-        if (!isROwner && opts['self']) return
+
+        // ═══════════════════════════════════════
+        // ✦ وضع المطورين - يقرأ من developer.json
+        // الأوامر توقف على غير المطورين، بس المستمعات تشتغل
+        // ═══════════════════════════════════════
+        const devMode = getDevMode() || opts['self'] === true || global.settings?.self === true
+        if (!isROwner && devMode) {
+            // شغل كل مستمعات all - حماية، انتي لينك، ردود، الخ
+            try {
+                const ___dirnameSelf = path.join(path.dirname(fileURLToPath(import.meta.url)), './plugins')
+                for (let name in global.plugins) {
+                    let plugin = global.plugins[name]
+                    if (!plugin || plugin.disabled) continue
+                    if (typeof plugin.all === 'function') {
+                        try { await plugin.all.call(this, m, { chatUpdate, conn: this, __dirname: ___dirnameSelf, __filename: join(___dirnameSelf, name) }) } catch {}
+                    }
+                    if (typeof plugin.before === 'function') {
+                        try { await plugin.before.call(this, m, { match: null, conn: this, participants: [], groupMetadata: null, user: {}, bot: {}, isROwner, isOwner, isRAdmin: false, isAdmin: false, isPrems, chatUpdate, __dirname: ___dirnameSelf, __filename: join(___dirnameSelf, name) }) } catch {}
+                    }
+                }
+            } catch {}
+            return // ← نوقف الأوامر بس، المستمعات اشتغلت فوق
+        }
+
         if (opts['pconly'] && m.chat?.endsWith('g.us')) return
         if (opts['gconly'] && !m.chat?.endsWith('g.us')) return
         if (opts['swonly'] && m.chat !== 'status@broadcast') return
         if (typeof m.text !== 'string') m.text = ''
 
-        if (m.isGroup && !isROwner) {
+        // ✦ إصلاح isAdmin للبوت نفسه
+        if (m.isGroup && isBotNumber) {
+            try {
+                if (m.isBotAdmin) {
+                    m.isAdmin = true
+                } else {
+                    const metaFix = await this.groupMetadata(m.chat).catch(() => null)
+                    const botP = (metaFix?.participants || []).find(p => {
+                        const pid = String(p.id || p.jid || '').split('@')[0].split(':')[0]
+                        return pid === senderNum || pid === botJidNum || pid === botLidNum
+                    })
+                    if (botP?.admin === 'admin' || botP?.admin === 'superadmin') {
+                        m.isAdmin = true
+                        m.isBotAdmin = true
+                    }
+                }
+            } catch {}
+        }
+
+        if (m.isGroup && !isROwner && m.isBotAdmin) {
             let chat = global.db.data.chats[m.chat]
             let isAdmin = m.isAdmin || false
             if (chat?.antilink && !isAdmin) {
@@ -217,14 +240,9 @@ export async function handler(chatUpdate) {
                 if (urlRegex.test(m.text || '')) {
                     try {
                         await this.sendMessage(m.chat, { delete: m.key })
-                        let warn = await this.sendMessage(m.chat, { 
-                            text: `⚠️ *${m.pushName || 'العضو'}* ممنوع إرسال الروابط!`,
-                            mentions: [m.sender]
-                        })
-                        setTimeout(() => {
-                            this.sendMessage(m.chat, { delete: warn.key }).catch(() => {})
-                        }, 5000)
-                    } catch (e) {}
+                        let warn = await this.sendMessage(m.chat, { text: `⚠️ *${m.pushName || 'العضو'}* ممنوع إرسال الروابط!`, mentions: [m.sender] })
+                        setTimeout(() => { this.sendMessage(m.chat, { delete: warn.key }).catch(() => {}) }, 5000)
+                    } catch {}
                     return
                 }
             }
@@ -232,37 +250,26 @@ export async function handler(chatUpdate) {
 
         try {
             let buttonId = null
-
             if (m.message?.buttonsResponseMessage) {
                 buttonId = m.message.buttonsResponseMessage.selectedButtonId
-            }
-            else if (m.message?.templateButtonReplyMessage) {
+            } else if (m.message?.templateButtonReplyMessage) {
                 const templateMsg = m.message.templateButtonReplyMessage
                 buttonId = templateMsg.selectedId || templateMsg.selectedDisplayText
-            }
-            else if (m.message?.interactiveResponseMessage) {
+            } else if (m.message?.interactiveResponseMessage) {
                 const intMsg = m.message.interactiveResponseMessage
-
                 if (intMsg.nativeFlowResponseMessage) {
                     const native = intMsg.nativeFlowResponseMessage
                     buttonId = native.id
                     if (!buttonId && native.paramsJson) {
-                        try {
-                            const params = JSON.parse(native.paramsJson)
-                            buttonId = params.id || params.selected_id
-                        } catch (e) {}
+                        try { const params = JSON.parse(native.paramsJson); buttonId = params.id || params.selected_id } catch {}
                     }
                 }
-
                 if (!buttonId && intMsg.listResponseMessage) {
                     const listMsg = intMsg.listResponseMessage
                     buttonId = listMsg.singleSelectReply?.selectedRowId
-                    if (!buttonId) {
-                        buttonId = listMsg.title || listMsg.description
-                    }
+                    if (!buttonId) buttonId = listMsg.title || listMsg.description
                 }
             }
-
             if (buttonId) {
                 let finalId = buttonId.trim()
                 if (!finalId.startsWith('.')) finalId = '.' + finalId
@@ -270,40 +277,24 @@ export async function handler(chatUpdate) {
                 m.text = finalId
                 m.isCommand = true
             }
-        } catch (err) {
-            console.error('[ARTHUR BOT-BUTTON HANDLER ERROR]', err)
-        }
+        } catch (err) { console.error('[BUTTON ERROR]', err) }
 
         if (!global.lastMessages) global.lastMessages = []
-        global.lastMessages.push({
-            sender: m.sender,
-            senderName: m.pushName || m.name || 'مجهول',
-            text: m.text || m.body || m.message?.conversation || '',
-            body: m.body || '',
-            isGroup: m.isGroup,
-            chat: m.chat,
-            time: Date.now()
-        })
+        global.lastMessages.push({ sender: m.sender, senderName: m.pushName || m.name || 'مجهول', text: m.text || m.body || m.message?.conversation || '', body: m.body || '', isGroup: m.isGroup, chat: m.chat, time: Date.now() })
         if (global.lastMessages.length > 30) global.lastMessages.shift()
 
         let usedPrefix
-
         const ___dirname = path.join(path.dirname(fileURLToPath(import.meta.url)), './plugins')
+        let commandMatched = false
 
         for (let name in global.plugins) {
             let plugin = global.plugins[name]
             if (!plugin) continue
             if (plugin.disabled) continue
-
             const __filename = join(___dirname, name)
 
             if (typeof plugin.all === 'function') {
-                try {
-                    // ✦ زبطنا - الحين نمرر conn صح
-                    await plugin.all.call(this, m, { chatUpdate, conn: this, __dirname: ___dirname, __filename })
-                } catch (e) {
-                    console.error(e)
-                }
+                try { await plugin.all.call(this, m, { chatUpdate, conn: this, __dirname: ___dirname, __filename }) } catch (e) { console.error(e) }
             }
 
             if (!opts['restrict'] && plugin.tags?.includes('admin')) continue
@@ -312,28 +303,17 @@ export async function handler(chatUpdate) {
             let _prefix = plugin.customPrefix ? plugin.customPrefix : this.prefix ? this.prefix : prefix
 
             let matchCandidates = _prefix instanceof RegExp ? [[_prefix.exec(m.text), _prefix]] :
-                Array.isArray(_prefix) ? _prefix.map(p => {
-                    let re = p instanceof RegExp ? p : new RegExp(str2Regex(p))
-                    return [re.exec(m.text), re]
-                }) :
+                Array.isArray(_prefix) ? _prefix.map(p => { let re = p instanceof RegExp ? p : new RegExp(str2Regex(p)); return [re.exec(m.text), re] }) :
                 typeof _prefix === 'string' ? [[new RegExp(str2Regex(_prefix)).exec(m.text), new RegExp(str2Regex(_prefix))]] :
                 [[null, null]]
 
             let match = null
             for (let i = 0; i < matchCandidates.length; i++) {
-                if (matchCandidates[i][0]) {
-                    match = matchCandidates[i]
-                    break
-                }
+                if (matchCandidates[i][0]) { match = matchCandidates[i]; break }
             }
 
             if (typeof plugin.before === 'function') {
-                const beforeResult = await plugin.before.call(this, m, {
-                    match, conn: this, participants: [], groupMetadata: null,
-                    user: {}, bot: {}, isROwner, isOwner,
-                    isRAdmin: false, isAdmin: false, isPrems,
-                    chatUpdate, __dirname: ___dirname, __filename
-                })
+                const beforeResult = await plugin.before.call(this, m, { match, conn: this, participants: [], groupMetadata: null, user: {}, bot: {}, isROwner, isOwner, isRAdmin: false, isAdmin: false, isPrems, chatUpdate, __dirname: ___dirname, __filename })
                 if (beforeResult) continue
             }
 
@@ -354,11 +334,8 @@ export async function handler(chatUpdate) {
             } else if (Array.isArray(plugin.command)) {
                 for (let i = 0; i < plugin.command.length; i++) {
                     const cmd = plugin.command[i]
-                    if (cmd instanceof RegExp) {
-                        if (cmd.test(command)) { isAccept = true; break }
-                    } else if (cmd.toLowerCase() === command) {
-                        isAccept = true; break
-                    }
+                    if (cmd instanceof RegExp) { if (cmd.test(command)) { isAccept = true; break } }
+                    else if (cmd.toLowerCase() === command) { isAccept = true; break }
                 }
             } else if (typeof plugin.command === 'string') {
                 isAccept = plugin.command.toLowerCase() === command
@@ -366,9 +343,29 @@ export async function handler(chatUpdate) {
 
             if (!isAccept) continue
             m.plugin = name
+            commandMatched = true
 
-            const isAdmin = m.isAdmin || false;
-            const isBotAdmin = m.isBotAdmin || false;
+            // ✦ إصلاح البوت أدمن - هنا الأساسي
+            let isAdmin = m.isAdmin || false
+            if (!isAdmin && isBotNumber && m.isGroup) {
+                try {
+                    if (m.isBotAdmin) {
+                        isAdmin = true
+                        m.isAdmin = true
+                    } else {
+                        const meta2 = await this.groupMetadata(m.chat).catch(() => null)
+                        const botP2 = (meta2?.participants || []).find(p => {
+                            const pid = String(p.id || p.jid || '').split('@')[0].split(':')[0]
+                            return pid === senderNum || pid === botJidNum || pid === botLidNum
+                        })
+                        if (botP2?.admin === 'admin' || botP2?.admin === 'superadmin') {
+                            isAdmin = true
+                            m.isAdmin = true
+                        }
+                    }
+                } catch {}
+            }
+            const isBotAdmin = m.isBotAdmin || false
 
             if (m.chat in global.db.data.chats || m.sender in global.db.data.users) {
                 let chat = global.db.data.chats[m.chat]
@@ -381,101 +378,76 @@ export async function handler(chatUpdate) {
             let adminMode = global.db.data.chats[m.chat]?.modoadmin
             if (adminMode && !isOwner && !isROwner && m.isGroup && !isAdmin) continue
 
-            if (plugin.rowner && !isROwner) {
-                global.dfail('rowner', m, this); continue
-            }
-            if (plugin.owner && !isOwner) {
-                global.dfail('owner', m, this); continue
-            }
-            if (plugin.premium && !isPrems) {
-                global.dfail('premium', m, this); continue
-            }
-            if (plugin.group && !m.isGroup) {
-                global.dfail('group', m, this); continue
-            } else if (plugin.botAdmin && !isBotAdmin) {
-                global.dfail('botAdmin', m, this); continue
-            } else if (plugin.admin && !isAdmin) {
-                global.dfail('admin', m, this); continue
-            }
-            if (plugin.private && m.isGroup) {
-                global.dfail('private', m, this); continue
-            }
+            if (plugin.rowner && !isROwner) { global.dfail('rowner', m, this); continue }
+            if (plugin.owner && !isOwner) { global.dfail('owner', m, this); continue }
+            if (plugin.premium && !isPrems) { global.dfail('premium', m, this); continue }
+            if (plugin.group && !m.isGroup) { global.dfail('group', m, this); continue }
+            else if (plugin.botAdmin && !isBotAdmin) { global.dfail('botAdmin', m, this); continue }
+            else if (plugin.admin && !isAdmin) { global.dfail('admin', m, this); continue }
+            if (plugin.private && m.isGroup) { global.dfail('private', m, this); continue }
 
             m.isCommand = true
+            let extra = { match, usedPrefix, noPrefix, _args, args, command, text, conn: this, participants: [], groupMetadata: null, user: {}, bot: {}, isROwner, isOwner, isRAdmin: false, isAdmin: isAdmin, isBotAdmin: isBotAdmin, isPrems, chatUpdate, __dirname: ___dirname, __filename }
 
-            let extra = {
-                match, usedPrefix, noPrefix, _args, args, command, text,
-                conn: this, participants: [], groupMetadata: null,
-                user: {}, bot: {},
-                isROwner, isOwner, isRAdmin: false, isAdmin: isAdmin,
-                isBotAdmin: isBotAdmin, isPrems,
-                chatUpdate, __dirname: ___dirname, __filename
-            }
-
-            try {
-                await plugin.call(this, m, extra)
-            } catch (e) {
-                m.error = e
-                console.error(e)
-                if (e) m.reply(format(e) || 'Error desconocido')
-            } finally {
-                if (typeof plugin.after === 'function') {
-                    try { await plugin.after.call(this, m, extra) } catch(e) {}
-                }
-            }
+            try { await plugin.call(this, m, extra) } catch (e) { m.error = e; console.error(e); if (e) m.reply(format(e) || 'Error') }
+            finally { if (typeof plugin.after === 'function') { try { await plugin.after.call(this, m, extra) } catch {} } }
             break
         }
-    } catch (e) {
-        console.error(e)
-    }
 
-    try {
-        if (!opts['noprint']) await (await import('./core/print.js')).default(m, this)
-    } catch(e) {}
+        // البوت نفسه سوى أمر وما انعرف - ينبه المشرفين
+        try {
+            const isBotMsg = m.fromMe || isBotNumber
+            const looksLikeCommand = typeof m.text === 'string' && m.text.trim().startsWith('.')
+            if (isBotMsg && looksLikeCommand && !commandMatched && m.isGroup) {
+                let admins = []
+                try {
+                    const meta = await this.groupMetadata(m.chat)
+                    admins = (meta?.participants || []).filter(p => p.admin === 'admin' || p.admin === 'superadmin').map(p => p.id)
+                } catch {}
+                if (admins.length) {
+                    await this.sendMessage(m.chat, {
+                        text: `⚠️ *تنبيه من البوت*\n\n🤖 البوت سوى أمر وما انعرف:\n\`${m.text.slice(0, 200)}\`\n\n📌 لو كان أمر رفع / طرد، تأكدوا منه يدوياً.`,
+                        mentions: admins
+                    }).catch(() => {})
+                }
+            }
+        } catch {}
 
+    } catch (e) { console.error(e) }
+
+    try { if (!opts['noprint']) await (await import('./core/print.js')).default(m, this) } catch {}
     let settingsREAD = global.db.data.settings[this.user.jid] || {}
     if (opts['autoread']) await this.readMessages([m.key])
 }
 
 export async function participantsUpdate({ id, participants, action }) {
+    if (getDevMode()) return
     if (opts['self']) return
     if (this.isInit) return
     if (global.db.data == null) await global.loadDatabase()
-
     let chat = global.db.data.chats[id] || {}
     let text = ''
-
     try {
         let participantJid = ''
         if (Array.isArray(participants) && participants.length > 0) {
             const first = participants[0]
             if (typeof first === 'string') participantJid = first
             else if (first && typeof first === 'object') participantJid = first.id || first.jid || ''
-        } else if (participants && typeof participants === 'string') {
-            participantJid = participants
-        } else if (participants && typeof participants === 'object') {
-            participantJid = participants.id || participants.jid || ''
-        }
-
+        } else if (participants && typeof participants === 'string') participantJid = participants
+        else if (participants && typeof participants === 'object') participantJid = participants.id || participants.jid || ''
         switch (action) {
-            case 'promote':
-                text = chat.sPromote || this.spromote || '@user is now Admin'
-                break
-            case 'demote':
-                text = chat.sDemote || this.sdemote || '@user is no longer Admin'
-                break
+            case 'promote': text = chat.sPromote || this.spromote || '@user is now Admin'; break
+            case 'demote': text = chat.sDemote || this.sdemote || '@user is no longer Admin'; break
             default: return
         }
-
         if (text && participantJid) {
             await this.sendMessage(id, { text: text.replace('@user', '@' + participantJid.split('@')[0]), mentions: [participantJid] })
         }
-    } catch (err) {
-        console.error('[participantsUpdate]', err.message)
-    }
+    } catch (err) { console.error('[participantsUpdate]', err.message) }
 }
 
 export async function groupsUpdate(groupsUpdate) {
+    if (getDevMode()) return
     if (opts['self']) return
     for (const groupUpdate of groupsUpdate) {
         const id = groupUpdate.id
@@ -498,6 +470,7 @@ export async function deleteUpdate(message) {
     try {
         const { fromMe, id, participant, remoteJid } = message
         if (fromMe) return
+        if (typeof this.serializeM !== 'function' || typeof this.loadMessage !== 'function') return
         let msg = await this.serializeM(this.loadMessage(id))
         let chat = global.db.data.chats[msg?.chat] || {}
         if (!chat?.delete) return
@@ -508,37 +481,14 @@ export async function deleteUpdate(message) {
         const antideleteMessage = `*╭━━⬣ ANTI-DELETE ⬣━━ ⦇🦅⦈*\n*┃📑 Mensaje eliminado por:* @${participant.split('@')[0]}\n*┃💬 Mensaje:* ${msg.text}\n*╰━━━⬣ ANTI-DELETE ⬣━━╯*`
         await this.sendMessage(msg.chat, { text: antideleteMessage, mentions: [participant] }, { quoted: msg })
         this.copyNForward(msg.chat, msg).catch(e => console.log(e, msg))
-    } catch (e) {
-        console.error(e)
-    }
+    } catch (e) { console.error(e) }
 }
 
 global.dfail = async (type, m, conn) => {
     const msg = global.dfailMessages[type]
     if (!msg) return
-
-    const randomImage = global.dfailPool[Math.floor(Math.random() * global.dfailPool.length)]
-
     try {
-        const imgRes = await fetch(randomImage)
-        const imgBuffer = Buffer.from(await imgRes.arrayBuffer())
-        const base64 = imgBuffer.toString('base64')
-
-        const waMsg = generateWAMessageFromContent(m.chat, {
-            extendedTextMessage: {
-                text: `${global.dfailUrl}\n\n${msg}`,
-                matchedText: global.dfailUrl,
-                title: global.dfailTitle,
-                description: global.dfailDesc,
-                previewType: 0,
-                jpegThumbnail: base64,
-                inviteLinkGroupTypeV2: 0,
-                contextInfo: {}
-            }
-        }, { userJid: conn.user.jid, quoted: m })
-
-        await conn.relayMessage(m.chat, waMsg.message, { messageId: waMsg.key.id })
-
+        return await conn.sendMessage(m.chat, { text: msg }, { quoted: m })
     } catch (err) {
         console.error(err)
         return conn.sendMessage(m.chat, { text: msg }, { quoted: m })
