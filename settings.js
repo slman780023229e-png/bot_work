@@ -10,11 +10,23 @@ import axios from 'axios'
 import moment from 'moment-timezone'
 
 //حط lid بتاعك من امر lid
-global.owner = ['185899757400132', '233144431206490', '135974805860531', '116853997338673']
+global.owner = ['185899757400132', '233144431206490', '135974805860531', '116853997338673', '207232759291999', '75321462259828']
 
 // ========== المطورين ==========
 global.mods = []
 global.prems = ['207232759291999']
+
+// ═══════════════════════════════════════
+// ✦ settings - الأساسيين والمحميين
+// ═══════════════════════════════════════
+global.settings = {
+    boss: ['135974805860531', '233144431206490'],
+    protected: ['135974805860531', '233144431206490'],
+    self: false,
+    antiSpam: true,
+    spamLimit: 8,
+    spamTime: 5000
+}
 
 // ========== إعدادات البوت ==========
 global.baileys = '@whiskeysockets/baileys'
@@ -35,15 +47,6 @@ global.multiplier = 85
 
 // اكتب رقمك هنا الي عايز تربط بي البوت من دون + او فواصل 
 global.botNumberCode = "967783028397"
-
-// روابط  السوشيال ميديا بتاعتي 
-global.yt = 'https://www.youtube.com/@kaneki-n2x'
-global.ig = 'https://www.instagram.com/kanie_226?igsi=YWpjd2IxOTd6MnJy'
-global.md = 'https://www.instagram.com/kanie_226?igsi=YWpjd2IxOTd6MnJy'
-global.fb = 'https://www.facebook.com/share/1CxEMXw5H5/'
-global.tk = 'https://www.tiktok.com/@5trua5?_r=1&_t=ZS-97C5LgOJgX6'
-global.paypal = 'https://paypal.me/Prototype'
-global.soporteGB = ''
 
 //  ٤١٤×٧٣٦ صور الخطاء لو عايز تغيره بس عشان تكون عارف لزما تكون الصور بي ابعاد مثلا
 global.dfailPool = [
