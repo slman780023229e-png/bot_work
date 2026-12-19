@@ -50,14 +50,13 @@ const handler = async (m, { conn }) => {
   })
   await delay(3000)
 
-  // 5 - النهاية 😂
-  await react(conn, m, '😂')
+  // 5 - النهاية 👑
+  await react(conn, m, '👑')
   await conn.sendMessage(m.chat, {
-    text: box(`*┃* 😂 *هاااااااي*\n*┃* 😂 *بس بمزح صاحبي والله*\n*┃* 😂 *لا تخاف ما صار شي*\n*┃* 🤣 *انجلدت صح؟*\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*`),
+    text: box(`*┃* 👑 *وصلت للخطوة الأخيرة*\n*┃* ⚜️ *لإكمال الخطوة الأخيرة*\n*┃* 🔒 *يجب موافقة صانع البوت*\n*┃* ⏳ *انتظر... قرارك بيد الصانع*\n*┃* 📸 *𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓*`),
     mentions: mention
   }, { quoted: m })
 }
-
 handler.help = ['تبنيد']
 handler.tags = ['group']
 handler.command = /^(تبنيد|تبنيدد|باند|مزاح)$/i
