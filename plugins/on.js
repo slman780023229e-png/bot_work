@@ -253,4 +253,4 @@ handler.tags = [
     'group'
 ]
 
-export default handler
+export defaul
