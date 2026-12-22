@@ -1,15 +1,14 @@
 // plugins/روابط_سينا.js
-// ✧ .هات روابط <شعار أو اسم> — للمطورين بس
-// ✦ استمارات = رابط القناة ثابت
+// ✧ .هات روابط <اسم> → القالب كامل
+// ✧ .رابط <اسم أو آخر اسم> → رابط واحد لحاله
+// ✦ للمطورين بس
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
 
-// ─────────── رابط قناة الاستمارات — ثابت ───────────
 const CHANNEL_ISTIMARAT = 'https://whatsapp.com/channel/0029VbE7dLf35fM4en0Ync1V'
 
-// ─────────── وضع المطورين ───────────
 let devCache = false
 let devCacheTime = 0
 const isDevMode = () => {
@@ -27,7 +26,6 @@ const isDevMode = () => {
     } catch { return devCache }
 }
 
-// ─────────── هل هو مطور؟ ───────────
 const extractNum = (v) => String(v || '').split('@')[0].split(':')[0].replace(/\D/g, '')
 const isROwnerNum = (m, conn) => {
     const senderNum = extractNum(m.sender)
@@ -85,29 +83,71 @@ const getLink = async (conn, g) => {
 const box = (link) => link ? `〔  ${link}  〕` : `〔  〕`
 const line = `⎔⋅• ━ ╼╃ ⌬〔🌗〕⌬ ╄╾ ━ •⋅⎔`
 
+// ✦✦✦ مطابقة بالاسم الكامل أو آخر الاسم ✦✦✦
+// القروب: 🍃┇ 𝑺𝒊𝒏𝒂 ╷❄️╵𝑾𝑶𝑹𝑲
+// آخر اسمه = WORK → لو كتبت WORK يجيبه
+// اسمه الكامل = سينا وورك → لو كتبت سينا وورك يجيبه
+const matchesName = (groupName, term, variants) => {
+    const n = norm(groupName)
+    const t = norm(term)
+    // 1. الاسم فيه الكلمة
+    if (variants.some(v => v && n.includes(v))) return true
+    // 2. آخر كلمة في اسم القروب = اللي كتبته
+    // نشيل الشعارات والرموز، وناخذ آخر كلمة
+    const clean = n.replace(/[^\p{L}\p{N}\s.]/gu, ' ').replace(/\s+/g, ' ').trim()
+    const words = clean.split(' ').filter(Boolean)
+    const lastWord = words[words.length - 1] || ''
+    if (lastWord && variants.some(v => v === lastWord)) return true
+    // 3. آخر كلمتين
+    const lastTwo = words.slice(-2).join(' ')
+    if (lastTwo && variants.some(v => v === lastTwo)) return true
+    return false
+}
+
 const runLogic = async (m, conn) => {
     const raw = (m.text || '').trim().replace(/^\.\s*/, '')
     const rawParts = raw.split(/\s+/)
     const first = (rawParts[0] || '').toLowerCase()
 
+    let mode = null
     let term = ''
-    if (first === 'هات_روابط' || first === 'هات' || first === 'جيب') {
+
+    // .رابط <اسم> → رابط واحد لحاله
+    if (first === 'رابط' || first === 'link') {
+        mode = 'single'
+        term = raw.slice(first.length).trim()
+    }
+    // .هات رابط <اسم> → رابط واحد لحاله
+    else if ((first === 'هات' || first === 'جيب') && (rawParts[1] || '').toLowerCase() === 'رابط') {
+        mode = 'single'
+        term = rawParts.slice(2).join(' ').trim()
+    }
+    // .هات روابط <اسم> → القالب كامل
+    else if (first === 'هات_روابط' || first === 'هات' || first === 'جيب') {
         let rest = raw.slice(first.length).trim()
         if (rest.toLowerCase().startsWith('روابط')) rest = rest.slice(6).trim()
+        mode = 'template'
         term = rest
-    } else if (first === 'روابط_سينا' || first === 'روابط') {
+    }
+    else if (first === 'روابط_سينا' || first === 'روابط') {
+        mode = 'template'
         term = rawParts.slice(1).join(' ').trim() || 'سينا'
-    } else return false
+    }
+    else return false
 
-    // ✦ للمطورين بس — صامت لغيرهم
+    // للمطورين بس — صامت
     if (!isROwnerNum(m, conn)) return true
 
     if (!term) {
-        await conn.sendMessage(m.chat, { text: `⚠️ اكتب الاسم أو الشعار:\n.هات روابط ⚡️\n.هات روابط ❄️\n.هات روابط 🍃` }, { quoted: m })
+        await conn.sendMessage(m.chat, { text: `⚠️ اكتب الاسم:\n.رابط وورك\n.رابط ADS\n.هات روابط سينا` }, { quoted: m })
         return true
     }
 
-    await conn.sendMessage(m.chat, { text: `⏳ جاري جلب روابط *${term}*...` }, { quoted: m })
+    // ✦ استمارات قناة — لو طلبتها لحالها
+    if (norm(term).includes('استمار')) {
+        await conn.sendMessage(m.chat, { text: `${box(CHANNEL_ISTIMARAT)}` }, { quoted: m })
+        return true
+    }
 
     try {
         const allGroups = await conn.groupFetchAllParticipating().catch(() => ({}))
@@ -117,13 +157,11 @@ const runLogic = async (m, conn) => {
         const variants = getVariants(term)
         const termNorm = norm(term)
 
-        const matchedByTerm = list.filter(g => {
+        const matched = list.filter(g => {
             const name = g.subject || ''
             if (termEmojis.length > 0) {
                 const groupEmojis = extractEmojis(name)
                 if (termEmojis.some(e => groupEmojis.includes(e))) return true
-                const nameNoVS = name.replace(/️/g, '')
-                if (termEmojis.some(e => nameNoVS.includes(e.replace(/️/g, '')))) return true
             }
             if (termNorm.includes('raiton') || termNorm.includes('رايتون')) {
                 if (name.includes('⚡')) return true
@@ -137,28 +175,69 @@ const runLogic = async (m, conn) => {
             if (termEmojis.includes('🍃') || termEmojis.includes('🌗')) {
                 if (name.includes('🍃') || name.includes('🌗') || name.includes('❄') || name.includes('⚡')) return true
             }
-            const n = norm(name)
-            return variants.some(v => v && n.includes(v))
+            // ✦ بالاسم الكامل أو آخر الاسم
+            if (matchesName(name, term, variants)) return true
+            return false
         })
 
-        // دايماً يجلبها
+        if (!matched.length) {
+            await conn.sendMessage(m.chat, { text: `❌ ما لقيت قروب اسمه *${term}*` }, { quoted: m })
+            return true
+        }
+
+        // ─────── رابط واحد لحاله ───────
+        if (mode === 'single') {
+            // إذا لقى أكثر من واحد، ياخذ أدق واحد — اللي آخر اسمه يطابق تماماً
+            let best = matched[0]
+            const cleanTerm = norm(term)
+            const exactLast = matched.find(g => {
+                const clean = norm(g.subject).replace(/[^\p{L}\p{N}\s.]/gu, ' ').replace(/\s+/g, ' ').trim()
+                const words = clean.split(' ').filter(Boolean)
+                return words[words.length - 1] === cleanTerm
+            })
+            if (exactLast) best = exactLast
+
+            const link = await getLink(conn, best)
+            // رابط لحاله فقط، بدون قالب
+            await conn.sendMessage(m.chat, { text: link || `❌ ما قدرت أجيب رابط *${best.subject}* — البوت مو أدمن` }, { quoted: m })
+            return true
+        }
+
+        // ─────── القالب كامل ───────
+        // ترتيب: أساسي → اعلانات → استقبال → وورك → صحيفة → تلاميذ...
+        const getPriority = (name) => {
+            const n = norm(name)
+            if (n.includes('n.m.r') || n.includes('nmr')) return 0
+            if ((n.includes('sina') || n.includes('سينا')) && !n.includes('ads') && !n.includes('admin') && !n.includes('work') && !n.includes('اعلان') && !n.includes('ادمن') && !n.includes('صحيف') && !n.includes('تلاميذ')) return 0
+            if (n.includes('ads') || n.includes('اعلان')) return 1
+            if (n.includes('استقبال')) return 2
+            if (n.includes('admin') || n.includes('ادمن')) return 3
+            if (n.includes('work') || n.includes('وورك') || n.includes('ورك')) return 4
+            if (n.includes('استمار')) return 5
+            if (n.includes('صحيف')) return 6
+            if (n.includes('تلاميذ') && n.includes('دوق')) return 7
+            if (n.includes('تلاميذ') && (n.includes('ملك') || n.includes('ملک'))) return 8
+            if (n.includes('تلاميذ') && (n.includes('امبراطور') || n.includes('امبراطو'))) return 9
+            return 10
+        }
+        matched.sort((a, b) => getPriority(a.subject) - getPriority(b.subject))
+
+        // صحيفة + تلاميذ دايماً
         const gSahifa = list.find(g => norm(g.subject).includes('صحيف'))
         const gTalamizAny = list.filter(g => norm(g.subject).includes('تلاميذ'))
         const gDuq = gTalamizAny.find(g => norm(g.subject).includes('دوق'))
         const gMalik = gTalamizAny.find(g => norm(g.subject).includes('ملك') || norm(g.subject).includes('ملک'))
         const gImbrator = gTalamizAny.find(g => norm(g.subject).includes('امبراطور') || norm(g.subject).includes('امبراطو')) || gTalamizAny[0]
-
-        const gAsasi = matchedByTerm.find(g => norm(g.subject).includes('n.m.r') || norm(g.subject).includes('nmr')) || matchedByTerm.find(g => (norm(g.subject).includes('sina') || norm(g.subject).includes('سينا')) && !norm(g.subject).includes('ads') && !norm(g.subject).includes('admin') && !norm(g.subject).includes('work') && !norm(g.subject).includes('اعلان') && !norm(g.subject).includes('ادمن') && !norm(g.subject).includes('صحيف') && !norm(g.subject).includes('تلاميذ'))
-        const gAds = matchedByTerm.find(g => norm(g.subject).includes('ads') || norm(g.subject).includes('اعلان'))
-        const gIstaqbal = matchedByTerm.find(g => norm(g.subject).includes('استقبال'))
-        const gWork = matchedByTerm.find(g => norm(g.subject).includes('work') || norm(g.subject).includes('وورك') || norm(g.subject).includes('ورك'))
+        const gAsasi = matched.find(g => norm(g.subject).includes('n.m.r') || norm(g.subject).includes('nmr')) || matched.find(g => (norm(g.subject).includes('sina') || norm(g.subject).includes('سينا')) && !norm(g.subject).includes('ads') && !norm(g.subject).includes('admin') && !norm(g.subject).includes('work'))
+        const gAds = matched.find(g => norm(g.subject).includes('ads') || norm(g.subject).includes('اعلان'))
+        const gIstaqbal = matched.find(g => norm(g.subject).includes('استقبال'))
+        const gWork = matched.find(g => norm(g.subject).includes('work') || norm(g.subject).includes('وورك'))
 
         const links = {
             asasi: await getLink(conn, gAsasi),
             ads: await getLink(conn, gAds),
             istaqbal: await getLink(conn, gIstaqbal),
             work: await getLink(conn, gWork),
-            // ✦ استمارات = رابط القناة ثابت، ما يدور على قروب
             istimarat: CHANNEL_ISTIMARAT,
             sahifa: await getLink(conn, gSahifa),
             duq: await getLink(conn, gDuq),
@@ -212,9 +291,8 @@ ${line}
 
         await conn.sendMessage(m.chat, { text: out }, { quoted: m })
 
-        let second = `🍃 *القروبات المطابقة لـ "${term}" (${matchedByTerm.length}):*\n\n`
-        for (const g of matchedByTerm) second += `• ${g.subject}\n`
-        second += `\n*استمارات:* قناة ثابتة\n${CHANNEL_ISTIMARAT}`
+        let second = `🍃 *القروبات المطابقة لـ "${term}" (${matched.length}):*\n\n`
+        for (const g of matched) second += `• ${g.subject}\n`
         await conn.sendMessage(m.chat, { text: second }, { quoted: m })
         return true
 
@@ -228,7 +306,7 @@ const handler = async (m, { conn }) => {
     await runLogic(m, conn)
 }
 
-handler.help = ['هات روابط']
-handler.tags = ['الاداره']
-handler.command = /^(هات_روابط|هات|جيب|روابط|روابط_سينا)$/i
+handler.help = ['هات روابط', 'رابط']
+handler.tags = ['النقابات']
+handler.command = /^(هات_روابط|هات|جيب|روابط|روابط_سينا|رابط|link)$/i
 export default handler
