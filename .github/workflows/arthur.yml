@@ -1,4 +1,4 @@
-Name: ARTHUR BOT - Auto Save & Protected Session
+name: ARTHUR BOT - Auto Save & Protected Session
 
 on:
   workflow_dispatch:
