@@ -1,6 +1,6 @@
 // plugins/روابط_سينا.js
-// ✧ .هات روابط <أي شعار أو أي اسم>
-// ✦ أي إيموجي تكتبه، حتى لو مو مسجل، يجيب قروباته
+// ✧ .هات روابط <شعار أو اسم> — للمطورين بس، صامت لغيرهم
+// ✦ القالب يرسل دايماً حتى لو فاضي، وصحيفة + تلاميذ دايماً يجلبها
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
@@ -24,7 +24,7 @@ const isDevMode = () => {
     } catch { return devCache }
 }
 
-// ─────────── هل هو مطور؟ ───────────
+// ─────────── هل هو مطور؟ — رقم البوت نفسه = مطور ───────────
 const extractNum = (v) => String(v || '').split('@')[0].split(':')[0].replace(/\D/g, '')
 const isROwnerNum = (m, conn) => {
     const senderNum = extractNum(m.sender)
@@ -37,13 +37,9 @@ const isROwnerNum = (m, conn) => {
     return false
 }
 
-// ─────────── استخراج الإيموجي من أي نص ───────────
-// يجيب كل الإيموجي من النص، حتى لو كان مركب مثل ❄️ أو ⚡️
+// ─────────── إيموجي ───────────
 const extractEmojis = (s) => {
-    const str = String(s || '')
-    // Extended_Pictographic يجيب كل الإيموجي بكل اللغات
-    const matches = str.match(/\p{Extended_Pictographic}/gu) || []
-    // نشيل التكرار
+    const matches = String(s || '').match(/\p{Extended_Pictographic}/gu) || []
     return [...new Set(matches)]
 }
 
@@ -81,42 +77,11 @@ const getVariants = (term) => {
     return [...vars]
 }
 
-// ─────────── ترتيب الخانات ───────────
-const getPriority = (name) => {
-    const n = norm(name)
-    if (n.includes('n.m.r') || n.includes('nmr')) return 0
-    if ((n.includes('sina') || n.includes('سينا')) && !n.includes('ads') && !n.includes('admin') && !n.includes('work') && !n.includes('اعلان') && !n.includes('ادمن') && !n.includes('وورك') && !n.includes('ورك') && !n.includes('صحيف') && !n.includes('تلاميذ') && !n.includes('استمار') && !n.includes('استقبال')) return 0
-    if (n.includes('ads') || n.includes('اعلان')) return 1
-    if (n.includes('استقبال')) return 2
-    if (n.includes('admin') || n.includes('ادمن')) return 3
-    if (n.includes('work') || n.includes('وورك') || n.includes('ورك')) return 4
-    if (n.includes('استمار')) return 5
-    if (n.includes('صحيف')) return 6
-    if (n.includes('تلاميذ') && n.includes('دوق')) return 7
-    if (n.includes('تلاميذ') && (n.includes('ملك') || n.includes('ملک'))) return 8
-    if (n.includes('تلاميذ') && (n.includes('امبراطور') || n.includes('امبراطو'))) return 9
-    if (n.includes('تلاميذ')) return 10
-    return 11
-}
-const getLabel = (name) => {
-    const p = getPriority(name)
-    if (p === 0) return 'ࢪابـــط الاســـاسي ⟨🀄⟩'
-    if (p === 1) return 'الأعـــلانـــات ⟨🎬⟩'
-    if (p === 2) return 'الأستـــقبـــال ⟨📤⟩'
-    if (p === 3) return 'الأدمن ⟨👑⟩'
-    if (p === 4) return 'الـــووࢪك ⟨🗓️⟩'
-    if (p === 5) return 'استمـــاࢪات ⟨🧾⟩'
-    if (p === 6) return 'صحيـــفة نـيـموريا ⟨🏰⟩'
-    if (p === 7) return 'تلاميـــذ الدوق ⟨💎⟩'
-    if (p === 8) return 'تلاميـــذ الــمــلــک ⟨🏮⟩'
-    if (p === 9) return 'تلاميـــذ الامـبـࢪاطــوࢪ ⟨🎯⟩'
-    return `ࢪابـــط ⟨🔗⟩`
-}
-
 const getLink = async (conn, g) => {
     if (!g) return ''
     try { const code = await conn.groupInviteCode(g.id); return `https://chat.whatsapp.com/${code}` } catch { return '' }
 }
+// الأقواس بعيدة شوي
 const box = (link) => link ? `〔  ${link}  〕` : `〔  〕`
 const line = `⎔⋅• ━ ╼╃ ⌬〔🌗〕⌬ ╄╾ ━ •⋅⎔`
 
@@ -135,40 +100,33 @@ const runLogic = async (m, conn) => {
         term = rawParts.slice(1).join(' ').trim() || 'سينا'
     } else return false
 
+    // ✦ للمطورين بس — غير المطور صامت تماماً، بدون أي رد
+    if (!isROwnerNum(m, conn)) return true
+
     if (!term) {
-        await conn.sendMessage(m.chat, { text: `⚠️ اكتب الاسم أو الشعار:\n.هات روابط ⚡️\n.هات روابط ❄️\n.هات روابط 🍃\n.هات روابط 🌙\n.هات روابط سينا` }, { quoted: m })
+        await conn.sendMessage(m.chat, { text: `⚠️ اكتب الاسم أو الشعار:\n.هات روابط ⚡️\n.هات روابط ❄️\n.هات روابط 🍃` }, { quoted: m })
         return true
     }
-
-    if (isDevMode() && !isROwnerNum(m, conn)) return true
-    if (!isROwnerNum(m, conn)) return true
 
     await conn.sendMessage(m.chat, { text: `⏳ جاري جلب روابط *${term}*...` }, { quoted: m })
 
     try {
         const allGroups = await conn.groupFetchAllParticipating().catch(() => ({}))
-        const list = Object.values(allGroups || {})
+        const list = Object.values(allGroups || [])
 
-        // ✦✦✦ أهم شي — أي إيموجي تكتبه، نجيب القروبات اللي فيها نفس الإيموجي ✦✦✦
-        // حتى لو الإيموجي مو مسجل عندنا من قبل
         const termEmojis = extractEmojis(term)
         const variants = getVariants(term)
         const termNorm = norm(term)
 
-        const matched = list.filter(g => {
+        // ✦ القروبات المطابقة للبحث / الشعار
+        const matchedByTerm = list.filter(g => {
             const name = g.subject || ''
-            // 1. إذا كتبت إيموجي → دور على نفس الإيموجي في اسم القروب
             if (termEmojis.length > 0) {
                 const groupEmojis = extractEmojis(name)
-                // إذا القروب فيه أي إيموجي من اللي كتبته → يعتبر مطابق
                 if (termEmojis.some(e => groupEmojis.includes(e))) return true
-                // احتياط — ❄️ و ❄ نفس الشي، ⚡️ و ⚡ نفس الشي
                 const nameNoVS = name.replace(/️/g, '')
-                const termNoVS = term.replace(/️/g, '')
                 if (termEmojis.some(e => nameNoVS.includes(e.replace(/️/g, '')))) return true
             }
-            // 2. إذا كتبت اسم — ترجمة عربي ↔ انجليزي ↔ مزخرف
-            // وربط الشعار بالاسم: رايتون = ⚡️، سينا = ❄️، نيموريا = 🍃
             if (termNorm.includes('raiton') || termNorm.includes('رايتون')) {
                 if (name.includes('⚡')) return true
             }
@@ -178,43 +136,96 @@ const runLogic = async (m, conn) => {
             if (termNorm.includes('nimoria') || termNorm.includes('نيموريا') || termNorm.includes('مملكة')) {
                 if (name.includes('🍃') || name.includes('🌗') || name.includes('❄') || name.includes('⚡')) return true
             }
-            // 3. مطابقة بالاسم العادي
-            const n = norm(name)
-            if (variants.some(v => v && n.includes(v))) return true
-            // 4. إذا كتبت 🍃 = المملكة كلها
             if (termEmojis.includes('🍃') || termEmojis.includes('🌗')) {
                 if (name.includes('🍃') || name.includes('🌗') || name.includes('❄') || name.includes('⚡')) return true
             }
-            return false
+            const n = norm(name)
+            return variants.some(v => v && n.includes(v))
         })
 
-        matched.sort((a, b) => {
-            const pa = getPriority(a.subject), pb = getPriority(b.subject)
-            if (pa !== pb) return pa - pb
-            return (a.subject || '').localeCompare(b.subject || '')
-        })
+        // ✦✦✦ دايماً يجلبها — حتى لو البحث عن شي ثاني ✦✦✦
+        // صحيفة: أي اسم مشابه صحيفة
+        const gSahifa = list.find(g => norm(g.subject).includes('صحيف'))
+        // تلاميذ: أي قروب اسمه تلاميذ
+        const gTalamizAny = list.filter(g => norm(g.subject).includes('تلاميذ'))
+        const gDuq = gTalamizAny.find(g => norm(g.subject).includes('دوق'))
+        const gMalik = gTalamizAny.find(g => norm(g.subject).includes('ملك') || norm(g.subject).includes('ملک'))
+        const gImbrator = gTalamizAny.find(g => norm(g.subject).includes('امبراطور') || norm(g.subject).includes('امبراطو')) || gTalamizAny[0] // أي تلاميذ يحط رابطه دايماً
 
-        if (!matched.length) {
-            await conn.sendMessage(m.chat, { text: `❌ ما لقيت أي قروب فيه *${term}* — تأكد البوت داخل القروب` }, { quoted: m })
-            return true
+        // استمارات: قناة / قروب استمارات فيه شعار نيموريا 🍃
+        let gIstimarat = list.find(g => norm(g.subject).includes('استمار') && (g.subject.includes('🍃') || g.subject.includes('🌗')))
+        if (!gIstimarat) gIstimarat = list.find(g => norm(g.subject).includes('استمار'))
+
+        // باقي الخانات من البحث
+        const findInMatched = (fn) => matchedByTerm.find(g => fn(norm(g.subject))) || list.find(g => fn(norm(g.subject)) && matchedByTerm.includes(g))
+        const gAsasi = matchedByTerm.find(g => norm(g.subject).includes('n.m.r') || norm(g.subject).includes('nmr')) || matchedByTerm.find(g => (norm(g.subject).includes('sina') || norm(g.subject).includes('سينا')) && !norm(g.subject).includes('ads') && !norm(g.subject).includes('admin') && !norm(g.subject).includes('work') && !norm(g.subject).includes('اعلان') && !norm(g.subject).includes('ادمن') && !norm(g.subject).includes('صحيف') && !norm(g.subject).includes('تلاميذ'))
+        const gAds = matchedByTerm.find(g => norm(g.subject).includes('ads') || norm(g.subject).includes('اعلان'))
+        const gIstaqbal = matchedByTerm.find(g => norm(g.subject).includes('استقبال'))
+        const gWork = matchedByTerm.find(g => norm(g.subject).includes('work') || norm(g.subject).includes('وورك') || norm(g.subject).includes('ورك'))
+
+        const links = {
+            asasi: await getLink(conn, gAsasi),
+            ads: await getLink(conn, gAds),
+            istaqbal: await getLink(conn, gIstaqbal),
+            work: await getLink(conn, gWork),
+            istimarat: await getLink(conn, gIstimarat),
+            sahifa: await getLink(conn, gSahifa),
+            duq: await getLink(conn, gDuq),
+            malik: await getLink(conn, gMalik),
+            imbrator: await getLink(conn, gImbrator),
         }
 
-        // ─────── رسالة 1 — القالب مرتب ───────
-        let out = `${line}\n\n┇هـــنا تجـــد كـــل الـــࢪوابـــط المهـــمـــة للنـــقـــابـــة و الممـــلكـــة 雪┇\n${line}\n`
-        for (const g of matched) {
-            const link = await getLink(conn, g)
-            const label = getLabel(g.subject)
-            const gEmojis = extractEmojis(g.subject).join('')
-            out += `\n❈│${label} ${gEmojis}\n\n❉￤${box(link)}\n`
-        }
-        out += `\n${line}\n￤⇡ ˹ 𝐴𝐷𝑀𝐼𝑁𝑆 ◜🌗◞ 𝑴𝑶𝑶𝑵 ⇡￤`
+        // ✦ القالب يرسل دايماً حتى لو فاضي
+        const out = `${line}
+
+┇هـــنا تجـــد كـــل الـــࢪوابـــط المهـــمـــة للنـــقـــابـــة و الممـــلكـــة 雪┇
+${line}
+
+❈│ࢪابـــط الاســـاسي ⟨🀄⟩
+
+❉${box(links.asasi)}
+
+❈│الأعـــلانـــات ⟨🎬⟩
+
+❉￤${box(links.ads)}
+
+❈│الأستـــقبـــال ⟨📤⟩
+
+❉￤${box(links.istaqbal)}
+
+❈│الـــووࢪك ⟨🗓️⟩
+
+❉￤${box(links.work)}
+
+❈│استمـــاࢪات ⟨🧾⟩
+
+❉￤${box(links.istimarat)}
+
+❈│صحيـــفة نـيـموريا ⟨🏰⟩
+
+❉￤${box(links.sahifa)}
+
+❈│تلاميـــذ الدوق ⟨💎⟩
+
+❉￤${box(links.duq)}
+
+❈│تلاميـــذ الــمــلــک ⟨🏮⟩
+
+❉￤${box(links.malik)}
+
+❈│تلاميـــذ الامـبـࢪاطــوࢪ ⟨🎯⟩
+
+❉￤${box(links.imbrator)}
+
+${line}
+￤⇡ ˹ 𝐴𝐷𝑀𝐼𝑁𝑆 ◜🌗◞ 𝑴𝑶𝑶𝑵 ⇡￤`
+
         await conn.sendMessage(m.chat, { text: out }, { quoted: m })
 
-        // ─────── رسالة 2 منفصلة — الأسماء المطابقة ───────
-        let second = `🍃 *القروبات اللي فيها "${term}" (${matched.length}):*\n\n`
-        for (const g of matched) {
-            second += `• ${g.subject}\n  👥 ${g.participants?.length || '?'} عضو\n`
-        }
+        // رسالة منفصلة — الأسماء المطابقة
+        let second = `🍃 *القروبات المطابقة لـ "${term}" (${matchedByTerm.length}):*\n\n`
+        for (const g of matchedByTerm) second += `• ${g.subject}\n`
+        second += `\n*دايماً يجلبها:*\n• صحيفة: ${gSahifa ? gSahifa.subject : 'ما لقيتها'}\n• تلاميذ: ${gTalamizAny.map(g => g.subject).join(' ، ') || 'ما لقيتها'}`
         await conn.sendMessage(m.chat, { text: second }, { quoted: m })
         return true
 
