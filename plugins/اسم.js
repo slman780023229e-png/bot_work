@@ -1,11 +1,11 @@
 // plugins/اسم-وصف.js
-// ✧ تغيير اسم + وصف القروب — كل شي هنا، بدون تعديل الهاندلر
+// ✧ تغيير اسم + وصف القروب
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
 
-// ─────────── مود النخبة ───────────
+// ─────────── مود النخبة / المطورين ───────────
 let devCache = false
 let devCacheTime = 0
 const isDevMode = () => {
@@ -20,16 +20,18 @@ const isDevMode = () => {
     } catch { return devCache }
 }
 
-// ─────────── الصلاحيات — نفس الترحيب ───────────
+// ─────────── الصلاحيات ───────────
 const isROwnerNum = (jid) => {
     const num = String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '')
     return (global.owner || []).includes(num)
 }
 const canUse = (m) => {
+    // ✦ وضع المطورين شغال → المطورين بس، حتى المشرفين لا
+    if (isDevMode()) return isROwnerNum(m.sender)
+    // ✦ الوضع العادي → المطور + صلاحية + مشرفين
     if (isROwnerNum(m.sender)) return true
     const allowed = global.db.data.chats[m.chat]?.welcomeData?.allowed || []
     if (allowed.includes(m.sender)) return true
-    if (isDevMode()) return false
     if (m.isAdmin) return true
     return false
 }
@@ -41,7 +43,6 @@ const runLogic = async (m, conn, parsedCommand, parsedText) => {
     let command = parsedCommand ? String(parsedCommand).toLowerCase().trim() : null
     let args = (parsedText || '').trim()
 
-    // إذا جاي من all، نفك من النص
     if (!command) {
         const raw = (m.text || '').trim().replace(/^\.\s*/, '')
         const parts = raw.split(/\s+/)
@@ -55,20 +56,19 @@ const runLogic = async (m, conn, parsedCommand, parsedText) => {
     if (command !== 'اسم' && command !== 'وصف' && command !== 'name' && command !== 'desc') return false
 
     if (!canUse(m)) {
-        await conn.sendMessage(m.chat, { text: `❌ ما عندك صلاحية تغيير اسم / وصف القروب` }, { quoted: m })
+        await conn.sendMessage(m.chat, { text: `❌ وضع المطورين شغال — الأمر للمطورين بس` }, { quoted: m })
         return true
     }
 
     // ─────── الاسم ───────
     if (command === 'اسم' || command === 'name') {
-        // إذا رديت على رسالة، خذ نصها كاسم
         let newName = args || m.quoted?.text || m.quoted?.caption || ''
         newName = newName.trim().slice(0, 100)
         if (!newName) return (await conn.sendMessage(m.chat, { text: `⚠️ اكتب الاسم الجديد:\n.اسم نيموريا 🍃` }, { quoted: m }), true)
         try {
             await conn.groupUpdateSubject(m.chat, newName)
             await conn.sendMessage(m.chat, { text: `✅ *تم تغيير اسم القروب*\n📝 ${newName}` }, { quoted: m })
-        } catch (e) {
+        } catch {
             await conn.sendMessage(m.chat, { text: `❌ ما قدرت أغير الاسم — تأكد البوت أدمن` }, { quoted: m })
         }
         return true
@@ -76,7 +76,6 @@ const runLogic = async (m, conn, parsedCommand, parsedText) => {
 
     // ─────── الوصف ───────
     if (command === 'وصف' || command === 'desc') {
-        // مسح الوصف
         if (/^حذف|مسح|ازالة|إزالة|clear/.test(args)) {
             try {
                 await conn.groupUpdateDescription(m.chat, '')
@@ -84,14 +83,13 @@ const runLogic = async (m, conn, parsedCommand, parsedText) => {
             } catch { await conn.sendMessage(m.chat, { text: `❌ ما قدرت أمسح الوصف — تأكد البوت أدمن` }, { quoted: m }) }
             return true
         }
-
         let newDesc = args || m.quoted?.text || m.quoted?.caption || ''
         newDesc = newDesc.trim().slice(0, 2000)
         if (!newDesc) return (await conn.sendMessage(m.chat, { text: `⚠️ اكتب الوصف الجديد:\n.وصف هذا قروب نيموريا 🍃\n\nأو رد على رسالة + .وصف\n.وصف حذف — لمسح الوصف` }, { quoted: m }), true)
         try {
             await conn.groupUpdateDescription(m.chat, newDesc)
             await conn.sendMessage(m.chat, { text: `✅ *تم تغيير وصف القروب*\n📝 ${newDesc.slice(0, 200)}` }, { quoted: m })
-        } catch (e) {
+        } catch {
             await conn.sendMessage(m.chat, { text: `❌ ما قدرت أغير الوصف — تأكد البوت أدمن` }, { quoted: m })
         }
         return true
@@ -105,7 +103,7 @@ const handler = async (m, { conn, command, text }) => {
     await runLogic(m, conn, command, text)
 }
 
-// ─────────── all — حتى في مود النخبة ───────────
+// ─────────── all — حتى في مود المطورين ───────────
 handler.all = async (m, { conn }) => {
     try {
         if (isDevMode()) {
