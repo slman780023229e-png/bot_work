@@ -1,10 +1,13 @@
 // plugins/روابط_سينا.js
-// ✧ .هات روابط <شعار أو اسم> — للمطورين بس، صامت لغيرهم
-// ✦ القالب يرسل دايماً حتى لو فاضي، وصحيفة + تلاميذ دايماً يجلبها
+// ✧ .هات روابط <شعار أو اسم> — للمطورين بس
+// ✦ استمارات = رابط القناة ثابت
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
+
+// ─────────── رابط قناة الاستمارات — ثابت ───────────
+const CHANNEL_ISTIMARAT = 'https://whatsapp.com/channel/0029VbE7dLf35fM4en0Ync1V'
 
 // ─────────── وضع المطورين ───────────
 let devCache = false
@@ -24,7 +27,7 @@ const isDevMode = () => {
     } catch { return devCache }
 }
 
-// ─────────── هل هو مطور؟ — رقم البوت نفسه = مطور ───────────
+// ─────────── هل هو مطور؟ ───────────
 const extractNum = (v) => String(v || '').split('@')[0].split(':')[0].replace(/\D/g, '')
 const isROwnerNum = (m, conn) => {
     const senderNum = extractNum(m.sender)
@@ -37,13 +40,11 @@ const isROwnerNum = (m, conn) => {
     return false
 }
 
-// ─────────── إيموجي ───────────
 const extractEmojis = (s) => {
     const matches = String(s || '').match(/\p{Extended_Pictographic}/gu) || []
     return [...new Set(matches)]
 }
 
-// ─────────── تطبيع ───────────
 const unfancy = (s) => {
     let out = ''
     for (const ch of String(s || '')) {
@@ -81,11 +82,9 @@ const getLink = async (conn, g) => {
     if (!g) return ''
     try { const code = await conn.groupInviteCode(g.id); return `https://chat.whatsapp.com/${code}` } catch { return '' }
 }
-// الأقواس بعيدة شوي
 const box = (link) => link ? `〔  ${link}  〕` : `〔  〕`
 const line = `⎔⋅• ━ ╼╃ ⌬〔🌗〕⌬ ╄╾ ━ •⋅⎔`
 
-// ─────────── المنطق ───────────
 const runLogic = async (m, conn) => {
     const raw = (m.text || '').trim().replace(/^\.\s*/, '')
     const rawParts = raw.split(/\s+/)
@@ -100,7 +99,7 @@ const runLogic = async (m, conn) => {
         term = rawParts.slice(1).join(' ').trim() || 'سينا'
     } else return false
 
-    // ✦ للمطورين بس — غير المطور صامت تماماً، بدون أي رد
+    // ✦ للمطورين بس — صامت لغيرهم
     if (!isROwnerNum(m, conn)) return true
 
     if (!term) {
@@ -118,7 +117,6 @@ const runLogic = async (m, conn) => {
         const variants = getVariants(term)
         const termNorm = norm(term)
 
-        // ✦ القروبات المطابقة للبحث / الشعار
         const matchedByTerm = list.filter(g => {
             const name = g.subject || ''
             if (termEmojis.length > 0) {
@@ -143,21 +141,13 @@ const runLogic = async (m, conn) => {
             return variants.some(v => v && n.includes(v))
         })
 
-        // ✦✦✦ دايماً يجلبها — حتى لو البحث عن شي ثاني ✦✦✦
-        // صحيفة: أي اسم مشابه صحيفة
+        // دايماً يجلبها
         const gSahifa = list.find(g => norm(g.subject).includes('صحيف'))
-        // تلاميذ: أي قروب اسمه تلاميذ
         const gTalamizAny = list.filter(g => norm(g.subject).includes('تلاميذ'))
         const gDuq = gTalamizAny.find(g => norm(g.subject).includes('دوق'))
         const gMalik = gTalamizAny.find(g => norm(g.subject).includes('ملك') || norm(g.subject).includes('ملک'))
-        const gImbrator = gTalamizAny.find(g => norm(g.subject).includes('امبراطور') || norm(g.subject).includes('امبراطو')) || gTalamizAny[0] // أي تلاميذ يحط رابطه دايماً
+        const gImbrator = gTalamizAny.find(g => norm(g.subject).includes('امبراطور') || norm(g.subject).includes('امبراطو')) || gTalamizAny[0]
 
-        // استمارات: قناة / قروب استمارات فيه شعار نيموريا 🍃
-        let gIstimarat = list.find(g => norm(g.subject).includes('استمار') && (g.subject.includes('🍃') || g.subject.includes('🌗')))
-        if (!gIstimarat) gIstimarat = list.find(g => norm(g.subject).includes('استمار'))
-
-        // باقي الخانات من البحث
-        const findInMatched = (fn) => matchedByTerm.find(g => fn(norm(g.subject))) || list.find(g => fn(norm(g.subject)) && matchedByTerm.includes(g))
         const gAsasi = matchedByTerm.find(g => norm(g.subject).includes('n.m.r') || norm(g.subject).includes('nmr')) || matchedByTerm.find(g => (norm(g.subject).includes('sina') || norm(g.subject).includes('سينا')) && !norm(g.subject).includes('ads') && !norm(g.subject).includes('admin') && !norm(g.subject).includes('work') && !norm(g.subject).includes('اعلان') && !norm(g.subject).includes('ادمن') && !norm(g.subject).includes('صحيف') && !norm(g.subject).includes('تلاميذ'))
         const gAds = matchedByTerm.find(g => norm(g.subject).includes('ads') || norm(g.subject).includes('اعلان'))
         const gIstaqbal = matchedByTerm.find(g => norm(g.subject).includes('استقبال'))
@@ -168,14 +158,14 @@ const runLogic = async (m, conn) => {
             ads: await getLink(conn, gAds),
             istaqbal: await getLink(conn, gIstaqbal),
             work: await getLink(conn, gWork),
-            istimarat: await getLink(conn, gIstimarat),
+            // ✦ استمارات = رابط القناة ثابت، ما يدور على قروب
+            istimarat: CHANNEL_ISTIMARAT,
             sahifa: await getLink(conn, gSahifa),
             duq: await getLink(conn, gDuq),
             malik: await getLink(conn, gMalik),
             imbrator: await getLink(conn, gImbrator),
         }
 
-        // ✦ القالب يرسل دايماً حتى لو فاضي
         const out = `${line}
 
 ┇هـــنا تجـــد كـــل الـــࢪوابـــط المهـــمـــة للنـــقـــابـــة و الممـــلكـــة 雪┇
@@ -222,10 +212,9 @@ ${line}
 
         await conn.sendMessage(m.chat, { text: out }, { quoted: m })
 
-        // رسالة منفصلة — الأسماء المطابقة
         let second = `🍃 *القروبات المطابقة لـ "${term}" (${matchedByTerm.length}):*\n\n`
         for (const g of matchedByTerm) second += `• ${g.subject}\n`
-        second += `\n*دايماً يجلبها:*\n• صحيفة: ${gSahifa ? gSahifa.subject : 'ما لقيتها'}\n• تلاميذ: ${gTalamizAny.map(g => g.subject).join(' ، ') || 'ما لقيتها'}`
+        second += `\n*استمارات:* قناة ثابتة\n${CHANNEL_ISTIMARAT}`
         await conn.sendMessage(m.chat, { text: second }, { quoted: m })
         return true
 
