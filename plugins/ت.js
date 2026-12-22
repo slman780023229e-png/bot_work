@@ -1,13 +1,12 @@
 // plugins/ترحيب.js
 // ✧ ترحيب نيموريا — كل شي هنا، بدون تعديل الهاندلر
-// ✦ ما يرحب تلقائي أبداً
-// ✦ مود النخبة شغال؟ يشتغل للمطور + اللي عندهم صلاحية بس
+// ✦ ما يرحب تلقائي أبداً — يدوي بس
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
 
-// ─────────── قراءة مود النخبة من نفس ملف الهاندلر ───────────
+// ─────────── مود النخبة ───────────
 let devCache = false
 let devCacheTime = 0
 const isDevMode = () => {
@@ -29,7 +28,7 @@ const getConfig = (chatId) => {
         global.db.data.chats[chatId].welcomeData = {
             title: 'عضو جديد',
             links: { ads: '', news: '' },
-            allowed: [] // اللي عندهم صلاحية ترحيب
+            allowed: []
         }
     }
     if (!Array.isArray(global.db.data.chats[chatId].welcomeData.allowed)) global.db.data.chats[chatId].welcomeData.allowed = []
@@ -47,38 +46,39 @@ const isROwnerNum = (jid) => {
     return (global.owner || []).includes(num)
 }
 const canWelcome = (m, chatId) => {
-    if (isROwnerNum(m.sender)) return true // المطور
-    if (getConfig(chatId).allowed.includes(m.sender)) return true // اللي عطيته صلاحية
-    if (isDevMode()) return false // مود النخبة شغال → أدمن القروب ما يقدر
-    if (m.isAdmin) return true // الوضع العادي → أدمن القروب يقدر يرحب
+    if (isROwnerNum(m.sender)) return true
+    if (getConfig(chatId).allowed.includes(m.sender)) return true
+    if (isDevMode()) return false
+    if (m.isAdmin) return true
     return false
 }
 const canEdit = (m, chatId) => {
     if (isROwnerNum(m.sender)) return true
     if (getConfig(chatId).allowed.includes(m.sender)) return true
-    return false // أدمن القروب ما يعدل أبداً
+    return false
 }
 
-// ─────────── النص ───────────
+// ─────────── النص — إطارات قصيرة ───────────
 const buildCaption = (cfg, targetJid, title) => {
     const mention = '@' + String(targetJid).split('@')[0]
-    return `*⎈━━━━═☾• ❮ 🍃 ❯ •☽═━━━━⎈*
+    const line = '*⎈━━☾🍃☽━━⎈*'
+    return `${line}
 *🔥 ┋ زَأَرَتِ الـعَـزِيـمَـةُ وَ نـيمـوريا تـبـقـى 🍃*
 *👑 ┋ وَ تُـوِّجَ الـعَـرْشُ بـانـضـمـام عُـضـو/ة جَـدِيـد/ة*
-*⎈━━━━═☾• ❮ ◈ ❯ •☽═━━━━⎈*
+${line}
 *✨ ┋ نُـرَحِّـبُ بِـكَ/ـي فِـي مَـوْطِـنِـكَ الـجَـدِيـدِ، وَ نَـتَـمَـنَّـى أَنْ نَـصْـنَـعَ مَـعـاً أَفْـخَـمَ الـذِّكْـرَيَـاتِ 👑*
-*⎈━━━━═☾• ❮ ◈ ❯ •☽═━━━━⎈*
+${line}
 *👤 ┋ الـلـقـب ⤶ 〔 ${title} 〕*
 *🔊 ┋ الـمـنـشـن ⤶ 〔 ${mention} 〕*
-*⎈━━━━═☾• ❮ ◈ ❯ •☽═━━━━⎈*
+${line}
 *📌 ┋ نـرجـو مـنـك الـانـضـمـام إلـى ⤶*
 *📢 ┋ إعـلانـات الـنـقـابـة ⤶ 〔 ${cfg.links.ads || '〔 〕'} 〕*
 *📰 ┋ صـحـيـفـة نـيـمـوريا⤶ 〔 ${cfg.links.news || '〔 〕'} 〕*
-*⎈━━━━═☾• ❮ 🍃 ❯ •☽═━━━━⎈*
+${line}
 *
 *✦┇مَـعَ تَـحِـيَّـةِ إدَارَةِ*
 *煌┇⇡ 𝑂⃝⃕🍃 𝑵.𝑰.𝑴🍃˼ نيموريا⇡￤*
-*⎈━━━━═☾• ❮ 🍃 ❯ •☽═━━━━⎈*`
+${line}`
 }
 
 // ─────────── الصورة ───────────
@@ -116,21 +116,17 @@ const extractLink = (m, args) => {
     return fromArgs ? fromArgs[0] : null
 }
 
-// ─────────── منطق الترحيب كامل — ينادي من مكانين ───────────
+// ─────────── المنطق كامل ───────────
 const runWelcomeLogic = async (m, conn) => {
     if (!m.isGroup) return false
     const chatId = m.chat
     const cfg = getConfig(chatId)
     const text = (m.text || '').trim()
-
-    // لازم يبدأ بـ .ت أو .ترحيب
     const match = text.match(/^\.(ت|ترحيب|welcome)\s*(.*)$/s)
     if (!match) return false
     const command = match[1]
     const args = (match[2] || '').trim()
 
-    // ✦ منع التكرار: إذا رسالة قديمة أو من البوت نفسه
-    if (m.fromMe && !isROwnerNum(m.sender)) return true
     if (!canWelcome(m, chatId)) {
         await conn.sendMessage(chatId, { text: `❌ ما عندك صلاحية الترحيب` }, { quoted: m })
         return true
@@ -150,18 +146,12 @@ const runWelcomeLogic = async (m, conn) => {
 
         const buffer = await getTargetImage(conn, m, targetJid)
         await sendWelcome(conn, chatId, targetJid, cfg, title, buffer)
-
-        const who = manualMention ? 'المنشن اللي كتبته' : quotedSender ? 'اللي رديت عليه' : getLastJoined(chatId) ? 'آخر واحد دخل' : 'منشنك انت'
-        await conn.sendMessage(chatId, {
-            text: `✅ *تم إرسال الترحيب*\n*👤 القب:* 〔 ${title} 〕\n*🔊 المنشن:* @${String(targetJid).split('@')[0]} (${who})`,
-            mentions: [targetJid]
-        }, { quoted: m })
+        // ✦ بدون رسالة تأكيد — يرسل الترحيب ويسكت
         return true
     }
 
     // ─────── .ترحيب ───────
     if (command === 'ترحيب' || command === 'welcome') {
-        // إعطاء صلاحية — المطور بس
         if (/اعطي|اضف/.test(args)) {
             if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ بس المطور يقدر يعطي صلاحية` }, { quoted: m }), true)
             const mentioned = m.mentionedJid || []
@@ -171,7 +161,6 @@ const runWelcomeLogic = async (m, conn) => {
             await conn.sendMessage(chatId, { text: `✅ صار عنده صلاحية ترحيب\n@${mentioned[0].split('@')[0]}`, mentions: [mentioned[0]] }, { quoted: m })
             return true
         }
-        // شيل صلاحية
         if (/شيل|احذف/.test(args) && !/صحيفة|اعلانات/.test(args)) {
             if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ بس المطور يقدر يشيل صلاحية` }, { quoted: m }), true)
             const mentioned = m.mentionedJid || []
@@ -181,7 +170,6 @@ const runWelcomeLogic = async (m, conn) => {
             await conn.sendMessage(chatId, { text: `✅ انشالت صلاحيته` }, { quoted: m })
             return true
         }
-        // عرض الصلاحيات
         if (/صلاحيات/.test(args)) {
             await conn.sendMessage(chatId, {
                 text: `👑 *اللي عندهم صلاحية ترحيب:*\n${cfg.allowed.length ? cfg.allowed.map(j => `• @${j.split('@')[0]}`).join('\n') : 'ما فيه أحد، بس المطور + الأدمن (في الوضع العادي)'}`,
@@ -189,7 +177,6 @@ const runWelcomeLogic = async (m, conn) => {
             }, { quoted: m })
             return true
         }
-        // تعديل روابط — المطور + اللي عندهم صلاحية بس
         if (/صحيفة/.test(args)) {
             if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ تعديل الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m }), true)
             const link = extractLink(m, args)
@@ -217,7 +204,7 @@ const runWelcomeLogic = async (m, conn) => {
 
         const last = getLastJoined(chatId)
         await conn.sendMessage(chatId, {
-            text: `🍃 *إعداد الترحيب الحالي*\n\n*👤 القب:* 〔 ${cfg.title} 〕\n*📢 اعلانات:* ${cfg.links.ads || 'مو محفوظ'}\n*📰 صحيفة:* ${cfg.links.news || 'مو محفوظ'}\n*🔊 آخر واحد دخل:* ${last ? '@' + last.split('@')[0] : 'ما فيه أحد دخل بعد الريستارت'}\n\n*الأوامر:*\n.ت ارثر — المنشن = آخر واحد دخل\n.ت ارثر @فلان — المنشن = فلان\nرد على رسالة شخص + .ت ارثر — يرحب فيه هو بصورته\n.ترحيب اعطي @فلان — تعطيه صلاحية\n.ترحيب شيل @فلان — تشيل صلاحيته\n.ترحيب صلاحيات\n.ترحيب عدل رابط صحيفة — رد على الرابط\n.ترحيب عدل رابط اعلانات — رد على الرابط\n.ترحيب تجربة`,
+            text: `🍃 *إعداد الترحيب الحالي*\n\n*👤 القب:* 〔 ${cfg.title} 〕\n*📢 اعلانات:* ${cfg.links.ads || 'مو محفوظ'}\n*📰 صحيفة:* ${cfg.links.news || 'مو محفوظ'}\n*🔊 آخر واحد دخل:* ${last ? '@' + last.split('@')[0] : 'ما فيه أحد دخل بعد الريستارت'}\n\n*الأوامر:*\n.ت ارثر — المنشن = آخر واحد دخل\n.ت ارثر @فلان — المنشن = فلان\nرد على رسالة شخص + .ت ارثر — يرحب فيه هو بصورته\n.ترحيب اعطي @فلان\n.ترحيب شيل @فلان\n.ترحيب صلاحيات\n.ترحيب عدل رابط صحيفة — رد على الرابط\n.ترحيب عدل رابط اعلانات — رد على الرابط\n.ترحيب تجربة`,
             mentions: last ? [last] : []
         }, { quoted: m })
         return true
@@ -225,17 +212,15 @@ const runWelcomeLogic = async (m, conn) => {
     return false
 }
 
-// ─────────── handler العادي — يشتغل إذا مود النخبة طافي ───────────
+// ─────────── handler العادي — إذا مود النخبة طافي ───────────
 const handler = async (m, { conn }) => {
-    if (isDevMode()) return // مود النخبة شغال → all هو اللي بيشتغل، عشان ما يتكرر
+    if (isDevMode()) return
     await runWelcomeLogic(m, conn)
 }
 
 // ─────────── all — يشتغل دايماً، حتى في مود النخبة ───────────
-// الهاندلر ينادي all حتى في مود النخبة، فـ هنا بنشغل الترحيب وقتها
 handler.all = async (m, { conn }) => {
     try {
-        // 1. سجل مستمع الدخول مرة وحدة بس — بس يحفظ، ما يرسل شي
         if (!global._welcomeJoinHooked) {
             global._welcomeJoinHooked = true
             conn.ev.on('group-participants.update', async ({ id, participants, action }) => {
@@ -246,9 +231,7 @@ handler.all = async (m, { conn }) => {
                 }
             })
         }
-        // 2. إذا مود النخبة شغال، شغل الترحيب من هنا
         if (isDevMode()) {
-            // منع التكرار إذا الرسالة انعالجت قبل
             if (m._welcomeDone) return
             m._welcomeDone = true
             await runWelcomeLogic(m, conn)
@@ -260,5 +243,4 @@ handler.help = ['ت', 'ترحيب']
 handler.tags = ['الاداره']
 handler.command = /^(ت|ترحيب|welcome)$/i
 handler.group = true
-// بدون handler.admin — الصلاحية نتحكم فيها داخل الكود فوق
 export default handler
