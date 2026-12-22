@@ -1,6 +1,7 @@
 // plugins/ترحيب.js
 // ✧ ترحيب نيموريا — كل شي هنا، بدون تعديل الهاندلر
 // ✦ ما يرحب تلقائي أبداً — يدوي بس
+// ✦ بدون بروفايل — الصورة بس إذا رديت على صورة
 
 import { readFileSync, existsSync } from 'fs'
 import path, { dirname } from 'path'
@@ -81,21 +82,13 @@ ${line}
 ${line}`
 }
 
-// ─────────── الصورة ───────────
-const getTargetImage = async (conn, m, targetJid) => {
+// ─────────── الصورة — بس إذا رديت على صورة، بدون بروفايل ───────────
+const getQuotedImage = async (m) => {
     try {
         const quoted = m.quoted
         const isQuotedImage = quoted?.mtype === 'imageMessage' || quoted?.msg?.imageMessage
         if (quoted && isQuotedImage) {
             const buf = await quoted.download().catch(() => null)
-            if (buf?.length) return buf
-        }
-    } catch {}
-    try {
-        const url = await conn.profilePictureUrl(targetJid, 'image').catch(() => null)
-        if (url) {
-            const res = await fetch(url)
-            const buf = Buffer.from(await res.arrayBuffer())
             if (buf?.length) return buf
         }
     } catch {}
@@ -116,20 +109,38 @@ const extractLink = (m, args) => {
     return fromArgs ? fromArgs[0] : null
 }
 
+// ─────────── فك الأمر — من الهاندلر نفسه، مو من النص ───────────
+// الهاندلر يفك الأمر صح، فـ نستخدمه هو، ما نعيد فكه من m.text
+const parseCommand = (m, parsedCommand, parsedText) => {
+    // إذا الهاندلر عطانا الأمر جاهز — نستخدمه
+    if (parsedCommand) {
+        const cmd = String(parsedCommand).toLowerCase().trim()
+        if (cmd === 'ترحيب' || cmd === 'welcome' || cmd === 'ت') {
+            return { command: cmd, args: (parsedText || '').trim() }
+        }
+    }
+    // احتياط — إذا جاي من all، نفك من النص
+    const raw = (m.text || '').trim().replace(/^\.\s*/, '')
+    const parts = raw.split(/\s+/)
+    const first = (parts[0] || '').toLowerCase()
+    if (first === 'ترحيب' || first === 'welcome') {
+        return { command: first, args: raw.slice(first.length).trim() }
+    }
+    if (first === 'ت') {
+        return { command: 'ت', args: raw.slice(1).trim() }
+    }
+    return null
+}
+
 // ─────────── المنطق كامل ───────────
-const runWelcomeLogic = async (m, conn) => {
+const runWelcomeLogic = async (m, conn, parsedCommand, parsedText) => {
     if (!m.isGroup) return false
     const chatId = m.chat
     const cfg = getConfig(chatId)
-    const text = (m.text || '').trim()
 
-    // ✦✦✦ الإصلاح هنا — ترحيب قبل ت، عشان ما يفهم .ترحيب على أنه .ت ✦✦✦
-    // قبل: /^\.(ت|ترحيب|welcome)/ → كان ياخذ "ت" من "ترحيب" ويرحب
-    // الحين: /^\.\s*(ترحيب|welcome|ت)/ → يفرق بينهم صح، ويقبل ". ترحيب" بمسافة
-    const match = text.match(/^\.\s*(ترحيب|welcome|ت)(?:\s+(.*)|\s*)$/s)
-    if (!match) return false
-    const command = match[1]
-    const args = (match[2] || '').trim()
+    const parsed = parseCommand(m, parsedCommand, parsedText)
+    if (!parsed) return false
+    const { command, args } = parsed
 
     if (!canWelcome(m, chatId)) {
         await conn.sendMessage(chatId, { text: `❌ ما عندك صلاحية الترحيب` }, { quoted: m })
@@ -148,9 +159,8 @@ const runWelcomeLogic = async (m, conn) => {
         cfg.title = title
         await saveDB()
 
-        const buffer = await getTargetImage(conn, m, targetJid)
+        const buffer = await getQuotedImage(m)
         await sendWelcome(conn, chatId, targetJid, cfg, title, buffer)
-        // ✦ بدون رسالة تأكيد — يرسل الترحيب ويسكت
         return true
     }
 
@@ -201,7 +211,7 @@ const runWelcomeLogic = async (m, conn) => {
         }
         if (/تجربة|test/.test(args)) {
             const targetJid = getLastJoined(chatId) || m.sender
-            const buffer = await getTargetImage(conn, m, targetJid)
+            const buffer = await getQuotedImage(m)
             await sendWelcome(conn, chatId, targetJid, cfg, cfg.title, buffer)
             return true
         }
@@ -209,7 +219,7 @@ const runWelcomeLogic = async (m, conn) => {
         // .ترحيب لحاله → عرض الإعدادات، مو ترحيب
         const last = getLastJoined(chatId)
         await conn.sendMessage(chatId, {
-            text: `🍃 *إعداد الترحيب الحالي*\n\n*👤 القب:* 〔 ${cfg.title} 〕\n*📢 اعلانات:* ${cfg.links.ads || 'مو محفوظ'}\n*📰 صحيفة:* ${cfg.links.news || 'مو محفوظ'}\n*🔊 آخر واحد دخل:* ${last ? '@' + last.split('@')[0] : 'ما فيه أحد دخل بعد الريستارت'}\n\n*الأوامر:*\n.ت ارثر — المنشن = آخر واحد دخل\n.ت ارثر @فلان — المنشن = فلان\nرد على رسالة شخص + .ت ارثر — يرحب فيه هو بصورته\n.ترحيب اعطي @فلان\n.ترحيب شيل @فلان\n.ترحيب صلاحيات\n.ترحيب عدل رابط صحيفة — رد على الرابط\n.ترحيب عدل رابط اعلانات — رد على الرابط\n.ترحيب تجربة`,
+            text: `🍃 *إعداد الترحيب الحالي*\n\n*👤 القب:* 〔 ${cfg.title} 〕\n*📢 اعلانات:* ${cfg.links.ads || 'مو محفوظ'}\n*📰 صحيفة:* ${cfg.links.news || 'مو محفوظ'}\n*🔊 آخر واحد دخل:* ${last ? '@' + last.split('@')[0] : 'ما فيه أحد دخل بعد الريستارت'}\n\n*الأوامر:*\n.ت ارثر — المنشن = آخر واحد دخل\n.ت ارثر @فلان — المنشن = فلان\nرد على صورة + .ت ارثر — يرحب بالصورة\n.ترحيب اعطي @فلان\n.ترحيب شيل @فلان\n.ترحيب صلاحيات\n.ترحيب عدل رابط صحيفة — رد على الرابط\n.ترحيب عدل رابط اعلانات — رد على الرابط\n.ترحيب تجربة`,
             mentions: last ? [last] : []
         }, { quoted: m })
         return true
@@ -218,9 +228,9 @@ const runWelcomeLogic = async (m, conn) => {
 }
 
 // ─────────── handler العادي — إذا مود النخبة طافي ───────────
-const handler = async (m, { conn }) => {
+const handler = async (m, { conn, command, text }) => {
     if (isDevMode()) return
-    await runWelcomeLogic(m, conn)
+    await runWelcomeLogic(m, conn, command, text)
 }
 
 // ─────────── all — يشتغل دايماً، حتى في مود النخبة ───────────
@@ -239,7 +249,7 @@ handler.all = async (m, { conn }) => {
         if (isDevMode()) {
             if (m._welcomeDone) return
             m._welcomeDone = true
-            await runWelcomeLogic(m, conn)
+            await runWelcomeLogic(m, conn, null, null)
         }
     } catch {}
 }
