@@ -46,7 +46,7 @@ global.packname = '𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓'
 global.multiplier = 85
 
 // اكتب رقمك هنا الي عايز تربط بي البوت من دون + او فواصل 
-global.botNumberCode = "213670228060"
+global.botNumberCode = "967783028397"
 
 //  ٤١٤×٧٣٦ صور الخطاء لو عايز تغيره بس عشان تكون عارف لزما تكون الصور بي ابعاد مثلا
 global.dfailPool = [
