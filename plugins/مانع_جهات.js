@@ -1,5 +1,5 @@
 // plugins/مانع_جهات.js
-// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - مانع جهات - نسخة التشخيص النهائية ✧
+// ✧ ARTHUR BOT - مانع جهات الاتصال
 
 const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedPrefix }) {
     try {
@@ -10,7 +10,8 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
         if (!isGroupChat) return
         if (!m.message && !m.mtype) return
 
-        const sender = m.sender
+        const sender = m.sender || ''
+        if (!sender) return
         const senderNumber = sender.split("@")[0]
         const text = (m.text || m.body || "").trim()
         const prefix = usedPrefix || "."
@@ -25,13 +26,13 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
 
             if (arg === "تفعيل" || arg === "on" || arg === "تشغيل") {
                 chat.antiContact = true
-                if (global.db.write) await global.db.write()
+                if (typeof global.db.save === 'function') await global.db.save()
                 console.log(`[مانع_جهات] ✅ تم التفعيل في ${chatId} | القيمة الحين: ${global.db.data.chats[chatId].antiContact}`)
                 return conn.sendMessage(chatId, { text: '✅ تم تفعيل مانع جهات الاتصال\nجرب الحين ارسل جهة اتصال من رقم ثاني' }, { quoted: m })
             }
             if (arg === "تعطيل" || arg === "off" || arg === "ايقاف") {
                 chat.antiContact = false
-                if (global.db.write) await global.db.write()
+                if (typeof global.db.save === 'function') await global.db.save()
                 return conn.sendMessage(chatId, { text: '❌ تم تعطيل مانع جهات الاتصال.' }, { quoted: m })
             }
             if (arg === "حالة" || arg === "فحص") {
@@ -41,11 +42,7 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
         }
 
         // ═══ 2 | المستمع ═══
-        // طباعة كل رسالة عشان تتأكد ان المستمع شغال اصلاً
-        console.log(`[مانع_جهات] رسالة | نوع: ${m.mtype} | من: ${senderNumber} | مفاتيح: ${JSON.stringify(Object.keys(m.message || {}))}`)
-
         let chat = global.db?.data?.chats?.[chatId]
-        console.log(`[مانع_جهات] هل المانع مفعّل في هالجروب؟ ${chat?.antiContact}`)
         if (!chat?.antiContact) return
 
         // فحص جهة الاتصال بكل الطرق الممكنة
@@ -63,12 +60,29 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
             JSON.stringify(msg).includes("contactsArrayMessage") ||
             JSON.stringify(msg).includes("displayName") && JSON.stringify(msg).includes("vcard")
 
-        console.log(`[مانع_جهات] هل هي جهة اتصال؟ ${isContact}`)
         if (!isContact) return
 
-        console.log(`[مانع_جهات] ⚠️ تم اكتشاف جهة اتصال من ${senderNumber} - جاري الحذف والطرد`)
 
-        const botJid = conn.user.jid
+        const botJid = conn.user?.jid || ''
+        if (isROwner) return
+        if (!isBotAdmin) {
+            await conn.sendMessage(chatId, { text: '⚠️ مانع الجهات مفعّل، لكن البوت ليس مشرفًا ولا يستطيع حذف الرسائل أو طرد الأعضاء.' }, { quoted: m }).catch(() => {})
+            return
+        }
+        try {
+            const metadata = await conn.groupMetadata(chatId)
+            const target = (metadata?.participants || []).find(p => {
+                const jid = String(p.id || p.jid || '').replace(/:\d+@/, '@')
+                return jid === sender || jid.split('@')[0] === sender.split('@')[0]
+            })
+            if (target?.admin) {
+                await conn.sendMessage(chatId, { text: '⚠️ تم تجاهل جهة الاتصال لأن مرسلها مشرف في المجموعة.' }, { quoted: m }).catch(() => {})
+                return
+            }
+        } catch (e) {
+            console.error('[مانع_جهات] تعذر التحقق من صلاحيات المرسل:', e?.message || e)
+            return
+        }
         if (sender === botJid || sender === botJid.split(":")[0] + "@s.whatsapp.net") {
             console.log(`[مانع_جهات] المرسل هو البوت نفسه، تخطي`)
             return
@@ -78,12 +92,12 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
         // 1 | حذف
         try {
             await conn.sendMessage(chatId, {
-                delete: { remoteJid: chatId, fromMe: false, id: m.key.id, participant: sender }
+                delete: { remoteJid: chatId, fromMe: false, id: m.key?.id, participant: sender }
             })
             console.log(`[مانع_جهات] ✅ تم الحذف`)
         } catch (e) {
             console.log(`[مانع_جهات] ❌ فشل الحذف: ${e.message}`)
-            try { await conn.sendMessage(chatId, { delete: m.key }) } catch {}
+            try { if (m.key) await conn.sendMessage(chatId, { delete: m.key }) } catch {}
         }
 
         // 2 | طرد
@@ -108,7 +122,6 @@ const listener = async function (m, { conn, isROwner, isAdmin, isBotAdmin, usedP
 let handler = async (m, { conn, usedPrefix }) => { return }
 
 handler.before = listener
-handler.all = listener
 handler.command = /^(مانع_جهات|مانع-جهات)$/i
 handler.group = false
 handler.botAdmin = false
