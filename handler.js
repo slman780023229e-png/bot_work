@@ -40,47 +40,52 @@ function getDevMode() {
     } catch { return devModeCache }
 }
 
-// ═══════════════════════════════════════
-// ✦ حماية سبام خفيفة
-// ═══════════════════════════════════════
+// حماية سبام بذاكرة محدودة وتنظيف دوري.
 if (!global.spamMap) global.spamMap = new Map()
+const SPAM_WINDOW_MS = 5000
+const SPAM_LIMIT = 8
+const SPAM_MAX_SENDERS = 10000
+
 function isSpamming(sender) {
     const now = Date.now()
-    let arr = global.spamMap.get(sender) || []
-    arr = arr.filter(t => now - t < 5000)
-    arr.push(now)
-    global.spamMap.set(sender, arr)
-    return arr.length > 8
-}
-
-let isPushing = false
-
-export async function handler(chatUpdate) {
-    if (!this.pushMessage) {
-        this.pushMessage = async (messages) => {
-            if (isPushing) return
-            isPushing = true
-            try {
-                if (!Array.isArray(messages)) messages = [messages]
-                for (const message of messages) {
-                    if (this.ev && typeof this.ev.emit === 'function') {
-                        await this.ev.emit('messages.upsert', { messages: [message], type: 'notify' })
-                    }
-                }
-            } catch (e) {
-                console.error('[pushMessage]', e)
-            } finally {
-                setTimeout(() => { isPushing = false }, 100)
-            }
+    const key = String(sender || '')
+    if (!key) return false
+    const recent = (global.spamMap.get(key) || []).filter(t => now - t < SPAM_WINDOW_MS)
+    recent.push(now)
+    global.spamMap.set(key, recent)
+    if (global.spamMap.size > SPAM_MAX_SENDERS) {
+        for (const [id, times] of global.spamMap) {
+            if (!times.length || now - times[times.length - 1] >= SPAM_WINDOW_MS) global.spamMap.delete(id)
+        }
+        // سقف صارم حتى لو كان جميع المرسلين نشطين.
+        while (global.spamMap.size > SPAM_MAX_SENDERS * 0.8) {
+            const oldestKey = global.spamMap.keys().next().value
+            if (oldestKey === undefined) break
+            global.spamMap.delete(oldestKey)
         }
     }
+    return recent.length > SPAM_LIMIT
+}
+
+if (!global.__arthurSpamCleanup) {
+    global.__arthurSpamCleanup = setInterval(() => {
+        const now = Date.now()
+        for (const [id, times] of global.spamMap || []) {
+            const recent = times.filter(t => now - t < SPAM_WINDOW_MS)
+            if (recent.length) global.spamMap.set(id, recent)
+            else global.spamMap.delete(id)
+        }
+    }, 60000)
+    global.__arthurSpamCleanup.unref?.()
+}
+
+export async function handler(chatUpdate) {
 
     this.msgqueque = this.msgqueque || []
     this.uptime = this.uptime || Date.now()
     if (!chatUpdate) return
     if (!chatUpdate?.messages) return
 
-    try { await this.pushMessage(chatUpdate.messages).catch(() => {}) } catch {}
 
     // مستمع عام - يشتغل دايماً، حتى في وضع المطورين
     try {
@@ -108,7 +113,7 @@ export async function handler(chatUpdate) {
 
         try {
             let user = global.db.data.users[m.sender]
-            if (typeof user !== 'object') global.db.data.users[m.sender] = {}
+            if (!user || typeof user !== 'object' || Array.isArray(user)) user = global.db.data.users[m.sender] = {}
             if (user) {
                 if (!('name' in user)) user.name = m.name
                 if (!('premium' in user)) user.premium = false
@@ -120,7 +125,7 @@ export async function handler(chatUpdate) {
             }
 
             let chat = global.db.data.chats[m.chat]
-            if (typeof chat !== 'object') global.db.data.chats[m.chat] = {}
+            if (!chat || typeof chat !== 'object' || Array.isArray(chat)) chat = global.db.data.chats[m.chat] = {}
             if (chat) {
                 if (!('isBanned' in chat)) chat.isBanned = false
                 if (!('welcome' in chat)) chat.welcome = true
@@ -151,8 +156,10 @@ export async function handler(chatUpdate) {
                 }
             }
 
-            let settings = global.db.data.settings[this.user.jid]
-            if (typeof settings !== 'object') global.db.data.settings[this.user.jid] = {}
+            const botJid = this.user?.jid
+            if (!botJid) throw new Error('Bot JID is not available while initializing settings')
+            let settings = global.db.data.settings[botJid]
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = global.db.data.settings[botJid] = {}
             if (settings) {
                 if (!('self' in settings)) settings.self = false
                 if (!('autoread' in settings)) settings.autoread = false
@@ -313,7 +320,15 @@ export async function handler(chatUpdate) {
             }
 
             if (typeof plugin.before === 'function') {
-                const beforeResult = await plugin.before.call(this, m, { match, conn: this, participants: [], groupMetadata: null, user: {}, bot: {}, isROwner, isOwner, isRAdmin: false, isAdmin: false, isPrems, chatUpdate, __dirname: ___dirname, __filename })
+                let beforeResult = false
+                try {
+                    beforeResult = await plugin.before.call(this, m, {
+                        match, conn: this, participants: [], groupMetadata: null, user: {}, bot: {},
+                        isROwner, isOwner, isRAdmin: false,
+                        isAdmin: Boolean(m.isAdmin), isBotAdmin: Boolean(m.isBotAdmin),
+                        isPrems, chatUpdate, __dirname: ___dirname, __filename
+                    })
+                } catch (e) { console.error(`[plugin.before:${name}]`, e) }
                 if (beforeResult) continue
             }
 
@@ -330,11 +345,12 @@ export async function handler(chatUpdate) {
 
             let isAccept = false
             if (plugin.command instanceof RegExp) {
+                plugin.command.lastIndex = 0
                 isAccept = plugin.command.test(command)
             } else if (Array.isArray(plugin.command)) {
                 for (let i = 0; i < plugin.command.length; i++) {
                     const cmd = plugin.command[i]
-                    if (cmd instanceof RegExp) { if (cmd.test(command)) { isAccept = true; break } }
+                    if (cmd instanceof RegExp) { cmd.lastIndex = 0; if (cmd.test(command)) { isAccept = true; break } }
                     else if (cmd.toLowerCase() === command) { isAccept = true; break }
                 }
             } else if (typeof plugin.command === 'string') {
@@ -452,9 +468,12 @@ export async function groupsUpdate(groupsUpdate) {
     for (const groupUpdate of groupsUpdate) {
         const id = groupUpdate.id
         if (!id) continue
-        let text = ''
-        if (!text) continue
-        await this.sendMessage(id, { text, mentions: this.parseMention(text) })
+        const messages = []
+        if (typeof groupUpdate.subject === 'string' && groupUpdate.subject.trim()) messages.push(`✦ تم تغيير اسم المجموعة إلى: ${groupUpdate.subject.trim()}`)
+        if (typeof groupUpdate.desc === 'string' && groupUpdate.desc.trim()) messages.push('✦ تم تحديث وصف المجموعة.')
+        if (typeof groupUpdate.announce === 'boolean') messages.push(groupUpdate.announce ? '✦ تم تفعيل وضع الإعلان.' : '✦ تم السماح للأعضاء بإرسال الرسائل.')
+        if (typeof groupUpdate.restrict === 'boolean') messages.push(groupUpdate.restrict ? '✦ تم تقييد إعدادات المجموعة للمشرفين.' : '✦ أصبحت إعدادات المجموعة متاحة للأعضاء.')
+        if (messages.length) await this.sendMessage(id, { text: messages.join('\n') }).catch(() => {})
     }
 }
 
