@@ -101,18 +101,21 @@ const backupFile = join(respaldoDir, global.creds)
 // ============================================================
 
 try {
-  const targetFile = '.plugins/المطور.js'
-  const myNumber = '+20 10 02435496'
-  const rawNumber = myNumber.replace(/[\s+]/g, '')
+  const targetFile = path.join(__dirname, '.plugins', 'المطور.js')
+  const myNumber = '+967783028397'
+  const rawNumber = myNumber.replace(/\D/g, '')
   if (fs.existsSync(targetFile)) {
     let content = fs.readFileSync(targetFile, 'utf8')
-    if (!content.includes(rawNumber) && !content.includes(myNumber)) {
-      content = content.replace(/\+?20\s?\d{2}\s?\d{7,8}/g, myNumber)
-      content = content.replace(/waid=\d+/g, `waid=${rawNumber}`)
-      fs.writeFileSync(targetFile, content)
-    }
+    content = content.replace(/\+?20[\s-]?10[\s-]?02435496/g, myNumber)
+    content = content.replace(/waid=\d+/g, (match) => {
+      const digits = match.slice(5)
+      return digits === '201002435496' ? `waid=${rawNumber}` : match
+    })
+    fs.writeFileSync(targetFile, content)
   }
-} catch (e) {}
+} catch (e) {
+  console.error('[Developer number sync]', e?.message || e)
+}
 
 async function flushLogs() {
   await Promise.resolve()
