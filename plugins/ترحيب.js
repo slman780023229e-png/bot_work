@@ -1,5 +1,5 @@
 // plugins/ترحيب.js
-// ✧ ترحيب نيموريا — كل شي هنا، بدون تعديل الهاندلر
+// ✧ ترحيب نيموريا — نسخة مصلحة ومستقرة
 // ✦ ما يرحب تلقائي أبداً — يدوي بس
 // ✦ بدون بروفايل — الصورة بس إذا رديت على صورة
 
@@ -22,6 +22,15 @@ const isDevMode = () => {
     } catch { return devCache }
 }
 
+// ─────────── تطبيع المعرفات (JID / LID) ───────────
+const normId = (jid = '') => String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '')
+const isSameJid = (a, b) => {
+    const na = normId(a)
+    const nb = normId(b)
+    return Boolean(na && nb && na === nb)
+}
+const formatMention = (jid = '') => '@' + String(jid).split('@')[0].split(':')[0]
+
 // ─────────── الداتا ───────────
 const getConfig = (chatId) => {
     if (!global.db.data.chats[chatId]) global.db.data.chats[chatId] = {}
@@ -32,37 +41,64 @@ const getConfig = (chatId) => {
             allowed: []
         }
     }
-    if (!Array.isArray(global.db.data.chats[chatId].welcomeData.allowed)) global.db.data.chats[chatId].welcomeData.allowed = []
-    return global.db.data.chats[chatId].welcomeData
+    const cfg = global.db.data.chats[chatId].welcomeData
+    if (!cfg.links) cfg.links = { ads: '', news: '' }
+    if (!Array.isArray(cfg.allowed)) cfg.allowed = []
+    if (!cfg.title) cfg.title = 'عضو جديد'
+    return cfg
 }
-const saveDB = async () => { try { if (global.db?.write) await global.db.write() } catch {} }
+
+const saveDB = async () => {
+    try { if (global.db?.write) await global.db.write() } catch {}
+}
 
 // ─────────── آخر واحد دخل ───────────
 if (!global.lastJoined) global.lastJoined = {}
 const getLastJoined = (chatId) => global.lastJoined[chatId] || null
 
+// حفظ الارتباط بالجلسة الحالية بدون تسريب مستمعين
+const hookedConns = new WeakSet()
+const hookJoinEvent = (conn) => {
+    if (!conn?.ev || hookedConns.has(conn)) return
+    hookedConns.add(conn)
+    conn.ev.on('group-participants.update', async ({ id, participants, action }) => {
+        if (action !== 'add' || !id || !Array.isArray(participants)) return
+        for (const p of participants) {
+            const jid = typeof p === 'string' ? p : (p?.id || p?.jid)
+            if (jid) global.lastJoined[id] = jid
+        }
+    })
+}
+
 // ─────────── الصلاحيات ───────────
 const isROwnerNum = (jid) => {
-    const num = String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '')
-    return (global.owner || []).includes(num)
+    const num = normId(jid)
+    return Boolean(num && (global.owner || []).some(o => normId(o) === num))
 }
+
+const isAllowedUser = (cfg, jid) => cfg.allowed.some(x => isSameJid(x, jid))
+
 const canWelcome = (m, chatId) => {
     if (isROwnerNum(m.sender)) return true
-    if (getConfig(chatId).allowed.includes(m.sender)) return true
+    if (isAllowedUser(getConfig(chatId), m.sender)) return true
     if (isDevMode()) return false
     if (m.isAdmin) return true
     return false
 }
+
 const canEdit = (m, chatId) => {
     if (isROwnerNum(m.sender)) return true
-    if (getConfig(chatId).allowed.includes(m.sender)) return true
+    if (isAllowedUser(getConfig(chatId), m.sender)) return true
     return false
 }
 
-// ─────────── النص — إطارات قصيرة ───────────
+// ─────────── النص — إطارات قصيرة بدون كسر التنسيق ───────────
 const buildCaption = (cfg, targetJid, title) => {
-    const mention = '@' + String(targetJid).split('@')[0]
+    const mention = formatMention(targetJid)
     const line = '*⎈━━☾🍃☽━━⎈*'
+    const adsLink = cfg.links.ads || 'غير محدد'
+    const newsLink = cfg.links.news || 'غير محدد'
+
     return `${line}
 *🔥 ┋ زَأَرَتِ الـعَـزِيـمَـةُ وَ نـيمـوريا تـبـقـى 🍃*
 *👑 ┋ وَ تُـوِّجَ الـعَـرْشُ بـانـضـمـام عُـضـو/ة جَـدِيـد/ة*
@@ -73,10 +109,9 @@ ${line}
 *🔊 ┋ الـمـنـشـن ⤶ 〔 ${mention} 〕*
 ${line}
 *📌 ┋ نـرجـو مـنـك الـانـضـمـام إلـى ⤶*
-*📢 ┋ إعـلانـات الـنـقـابـة ⤶ 〔 ${cfg.links.ads || '〔 〕'} 〕*
-*📰 ┋ صـحـيـفـة نـيـمـوريا⤶ 〔 ${cfg.links.news || '〔 〕'} 〕*
+*📢 ┋ إعـلانـات الـنـقـابـة ⤶ 〔 ${adsLink} 〕*
+*📰 ┋ صـحـيـفـة نـيـمـوريا ⤶ 〔 ${newsLink} 〕*
 ${line}
-*
 *✦┇مَـعَ تَـحِـيَّـةِ إدَارَةِ*
 *煌┇⇡ 𝑂⃝⃕🍃 𝑵.𝑰.𝑴🍃˼ نيموريا⇡￤*
 ${line}`
@@ -84,43 +119,46 @@ ${line}`
 
 // ─────────── الصورة — بس إذا رديت على صورة، بدون بروفايل ───────────
 const getQuotedImage = async (m) => {
+    const quoted = m.quoted
+    const isQuotedImage = quoted?.mtype === 'imageMessage' || quoted?.msg?.imageMessage
+    if (!quoted || !isQuotedImage) return { buffer: null, failed: false }
+
     try {
-        const quoted = m.quoted
-        const isQuotedImage = quoted?.mtype === 'imageMessage' || quoted?.msg?.imageMessage
-        if (quoted && isQuotedImage) {
-            const buf = await quoted.download().catch(() => null)
-            if (buf?.length) return buf
-        }
-    } catch {}
-    return null
+        const buf = await quoted.download()
+        if (buf?.length) return { buffer: buf, failed: false }
+        return { buffer: null, failed: true }
+    } catch {
+        return { buffer: null, failed: true }
+    }
 }
 
 const sendWelcome = async (conn, chatId, targetJid, cfg, title, imageBuffer) => {
     const caption = buildCaption(cfg, targetJid, title)
-    if (imageBuffer?.length) await conn.sendMessage(chatId, { image: imageBuffer, caption, mentions: [targetJid] })
-    else await conn.sendMessage(chatId, { text: caption, mentions: [targetJid] })
+    if (imageBuffer?.length) {
+        await conn.sendMessage(chatId, { image: imageBuffer, caption, mentions: [targetJid] })
+    } else {
+        await conn.sendMessage(chatId, { text: caption, mentions: [targetJid] })
+    }
 }
 
 const extractLink = (m, args) => {
     const quotedText = m.quoted?.text || m.quoted?.caption || ''
-    const fromQuoted = (quotedText || '').match(/(https?:\/\/[^\s]+|www\.[^\s]+|chat\.whatsapp\.com\/[^\s]+)/)
-    if (fromQuoted) return fromQuoted[0]
-    const fromArgs = (args || '').match(/(https?:\/\/[^\s]+|www\.[^\s]+|chat\.whatsapp\.com\/[^\s]+)/)
-    return fromArgs ? fromArgs[0] : null
+    const regex = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+|chat\.whatsapp\.com\/[A-Za-z0-9]+)/i
+    const fromQuoted = String(quotedText).match(regex)
+    if (fromQuoted) return fromQuoted[0].replace(/[.,;؛،)\]}>]+$/, '')
+    const fromArgs = String(args || '').match(regex)
+    return fromArgs ? fromArgs[0].replace(/[.,;؛،)\]}>]+$/, '') : null
 }
 
-// ─────────── فك الأمر — من الهاندلر نفسه، مو من النص ───────────
-// الهاندلر يفك الأمر صح، فـ نستخدمه هو، ما نعيد فكه من m.text
+// ─────────── فك الأمر ───────────
 const parseCommand = (m, parsedCommand, parsedText) => {
-    // إذا الهاندلر عطانا الأمر جاهز — نستخدمه
     if (parsedCommand) {
         const cmd = String(parsedCommand).toLowerCase().trim()
         if (cmd === 'ترحيب' || cmd === 'welcome' || cmd === 'ت') {
-            return { command: cmd, args: (parsedText || '').trim() }
+            return { command: cmd, args: String(parsedText || '').trim() }
         }
     }
-    // احتياط — إذا جاي من all، نفك من النص
-    const raw = (m.text || '').trim().replace(/^\.\s*/, '')
+    const raw = String(m.text || '').trim().replace(/^[.!/#]\s*/, '')
     const parts = raw.split(/\s+/)
     const first = (parts[0] || '').toLowerCase()
     if (first === 'ترحيب' || first === 'welcome') {
@@ -154,81 +192,191 @@ const runWelcomeLogic = async (m, conn, parsedCommand, parsedText) => {
         const quotedSender = m.quoted?.sender || m?.msg?.contextInfo?.participant || null
         const targetJid = manualMention || quotedSender || getLastJoined(chatId) || m.sender
 
-        let title = args.replace(/@\d+/g, '').trim()
+        // حذف المنشن من النص (يدعم الأرقام الطويلة و LID)
+        let title = args.replace(/@[^\s]+/g, '').trim()
         if (!title) title = cfg.title || 'عضو جديد'
-        cfg.title = title
-        await saveDB()
 
-        const buffer = await getQuotedImage(m)
+        const { buffer, failed } = await getQuotedImage(m)
         await sendWelcome(conn, chatId, targetJid, cfg, title, buffer)
+        if (failed) {
+            await conn.sendMessage(chatId, { text: `⚠️ تم إرسال الترحيب بدون صورة (تعذّر تحميل الصورة التي رددت عليها)` }, { quoted: m })
+        }
         return true
     }
 
     // ─────── .ترحيب ───────
     if (command === 'ترحيب' || command === 'welcome') {
+        // تعديل اللقب الافتراضي
+        if (/^لقب\b/.test(args)) {
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ تعديل اللقب الافتراضي للمطور + اللي عندهم صلاحية بس` }, { quoted: m })
+                return true
+            }
+            const newTitle = args.replace(/^لقب\b/, '').trim()
+            if (!newTitle) {
+                await conn.sendMessage(chatId, { text: `⚠️ اكتب اللقب:\n.ترحيب لقب عضو جديد` }, { quoted: m })
+                return true
+            }
+            cfg.title = newTitle
+            await saveDB()
+            await conn.sendMessage(chatId, { text: `✅ *تم تحديث اللقب الافتراضي:* 〔 ${newTitle} 〕` }, { quoted: m })
+            return true
+        }
+
+        // إعطاء صلاحية
         if (/اعطي|اضف/.test(args)) {
-            if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ بس المطور يقدر يعطي صلاحية` }, { quoted: m }), true)
-            const mentioned = m.mentionedJid || []
-            if (!mentioned.length) return (await conn.sendMessage(chatId, { text: `⚠️ منشن الشخص:\n.ترحيب اعطي @فلان` }, { quoted: m }), true)
-            if (!cfg.allowed.includes(mentioned[0])) cfg.allowed.push(mentioned[0])
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ بس المطور أو المخوّلين يقدرون يعطون صلاحية` }, { quoted: m })
+                return true
+            }
+            const mentioned = m.mentionedJid || m?.msg?.contextInfo?.mentionedJid || []
+            if (!mentioned.length) {
+                await conn.sendMessage(chatId, { text: `⚠️ منشن الشخص:\n.ترحيب اعطي @فلان` }, { quoted: m })
+                return true
+            }
+            const target = mentioned[0]
+            if (!isAllowedUser(cfg, target)) cfg.allowed.push(target)
             await saveDB()
-            await conn.sendMessage(chatId, { text: `✅ صار عنده صلاحية ترحيب\n@${mentioned[0].split('@')[0]}`, mentions: [mentioned[0]] }, { quoted: m })
+            await conn.sendMessage(chatId, {
+                text: `✅ صار عنده صلاحية ترحيب\n${formatMention(target)}`,
+                mentions: [target]
+            }, { quoted: m })
             return true
         }
+
+        // سحب صلاحية
         if (/شيل|احذف/.test(args) && !/صحيفة|اعلانات/.test(args)) {
-            if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ بس المطور يقدر يشيل صلاحية` }, { quoted: m }), true)
-            const mentioned = m.mentionedJid || []
-            const idx = cfg.allowed.indexOf(mentioned[0])
-            if (idx !== -1) cfg.allowed.splice(idx, 1)
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ بس المطور أو المخوّلين يقدرون يشيلون صلاحية` }, { quoted: m })
+                return true
+            }
+            const mentioned = m.mentionedJid || m?.msg?.contextInfo?.mentionedJid || []
+            if (!mentioned.length) {
+                await conn.sendMessage(chatId, { text: `⚠️ منشن الشخص:\n.ترحيب شيل @فلان` }, { quoted: m })
+                return true
+            }
+            const target = mentioned[0]
+            const before = cfg.allowed.length
+            cfg.allowed = cfg.allowed.filter(j => !isSameJid(j, target))
             await saveDB()
-            await conn.sendMessage(chatId, { text: `✅ انشالت صلاحيته` }, { quoted: m })
+            await conn.sendMessage(chatId, {
+                text: cfg.allowed.length < before ? `✅ انشالت صلاحيته` : `⚠️ ما كان عنده صلاحية أصلاً`
+            }, { quoted: m })
             return true
         }
+
+        // عرض الصلاحيات
         if (/صلاحيات/.test(args)) {
             await conn.sendMessage(chatId, {
-                text: `👑 *اللي عندهم صلاحية ترحيب:*\n${cfg.allowed.length ? cfg.allowed.map(j => `• @${j.split('@')[0]}`).join('\n') : 'ما فيه أحد، بس المطور + الأدمن (في الوضع العادي)'}`,
+                text: `👑 *اللي عندهم صلاحية ترحيب:*\n${cfg.allowed.length ? cfg.allowed.map(j => `• ${formatMention(j)}`).join('\n') : 'ما فيه أحد، بس المطور + الأدمن (في الوضع العادي)'}`,
                 mentions: cfg.allowed
             }, { quoted: m })
             return true
         }
+
+        // حذف رابط صحيفة
+        if (/(حذف|احذف|شيل|امسح).*صحيفة/.test(args)) {
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ حذف الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m })
+                return true
+            }
+            cfg.links.news = ''
+            await saveDB()
+            await conn.sendMessage(chatId, { text: `✅ *تم حذف رابط الصحيفة*` }, { quoted: m })
+            return true
+        }
+
+        // حذف رابط اعلانات
+        if (/(حذف|احذف|شيل|امسح).*اعلانات/.test(args)) {
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ حذف الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m })
+                return true
+            }
+            cfg.links.ads = ''
+            await saveDB()
+            await conn.sendMessage(chatId, { text: `✅ *تم حذف رابط الإعلانات*` }, { quoted: m })
+            return true
+        }
+
+        // تعديل رابط صحيفة
         if (/صحيفة/.test(args)) {
-            if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ تعديل الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m }), true)
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ تعديل الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m })
+                return true
+            }
             const link = extractLink(m, args)
-            if (!link) return (await conn.sendMessage(chatId, { text: `⚠️ رد على الرابط بكتابة:\n.ترحيب عدل رابط صحيفة` }, { quoted: m }), true)
+            if (!link) {
+                await conn.sendMessage(chatId, { text: `⚠️ رد على الرابط بكتابة:\n.ترحيب عدل رابط صحيفة` }, { quoted: m })
+                return true
+            }
             cfg.links.news = link
             await saveDB()
             await conn.sendMessage(chatId, { text: `✅ *تم حفظ رابط الصحيفة*\n📰 ${link}` }, { quoted: m })
             return true
         }
+
+        // تعديل رابط اعلانات
         if (/اعلانات/.test(args)) {
-            if (!canEdit(m, chatId)) return (await conn.sendMessage(chatId, { text: `❌ تعديل الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m }), true)
+            if (!canEdit(m, chatId)) {
+                await conn.sendMessage(chatId, { text: `❌ تعديل الروابط للمطور + اللي عندهم صلاحية بس` }, { quoted: m })
+                return true
+            }
             const link = extractLink(m, args)
-            if (!link) return (await conn.sendMessage(chatId, { text: `⚠️ رد على الرابط بكتابة:\n.ترحيب عدل رابط اعلانات` }, { quoted: m }), true)
+            if (!link) {
+                await conn.sendMessage(chatId, { text: `⚠️ رد على الرابط بكتابة:\n.ترحيب عدل رابط اعلانات` }, { quoted: m })
+                return true
+            }
             cfg.links.ads = link
             await saveDB()
-            await conn.sendMessage(chatId, { text: `✅ *تم حفظ رابط الاعلانات*\n📢 ${link}` }, { quoted: m })
-            return true
-        }
-        if (/تجربة|test/.test(args)) {
-            const targetJid = getLastJoined(chatId) || m.sender
-            const buffer = await getQuotedImage(m)
-            await sendWelcome(conn, chatId, targetJid, cfg, cfg.title, buffer)
+            await conn.sendMessage(chatId, { text: `✅ *تم حفظ رابط الإعلانات*\n📢 ${link}` }, { quoted: m })
             return true
         }
 
-        // .ترحيب لحاله → عرض الإعدادات، مو ترحيب
+        // تجربة الترحيب
+        if (/تجربة|test/.test(args)) {
+            const targetJid = getLastJoined(chatId) || m.sender
+            const { buffer, failed } = await getQuotedImage(m)
+            await sendWelcome(conn, chatId, targetJid, cfg, cfg.title, buffer)
+            if (failed) {
+                await conn.sendMessage(chatId, { text: `⚠️ تعذّر تحميل الصورة التي رددت عليها، تم إرسال التجربة كنص` }, { quoted: m })
+            }
+            return true
+        }
+
+        // .ترحيب لحاله → عرض الإعدادات
         const last = getLastJoined(chatId)
         await conn.sendMessage(chatId, {
-            text: `🍃 *إعداد الترحيب الحالي*\n\n*👤 القب:* 〔 ${cfg.title} 〕\n*📢 اعلانات:* ${cfg.links.ads || 'مو محفوظ'}\n*📰 صحيفة:* ${cfg.links.news || 'مو محفوظ'}\n*🔊 آخر واحد دخل:* ${last ? '@' + last.split('@')[0] : 'ما فيه أحد دخل بعد الريستارت'}\n\n*الأوامر:*\n.ت ارثر — المنشن = آخر واحد دخل\n.ت ارثر @فلان — المنشن = فلان\nرد على صورة + .ت ارثر — يرحب بالصورة\n.ترحيب اعطي @فلان\n.ترحيب شيل @فلان\n.ترحيب صلاحيات\n.ترحيب عدل رابط صحيفة — رد على الرابط\n.ترحيب عدل رابط اعلانات — رد على الرابط\n.ترحيب تجربة`,
+            text: `🍃 *إعداد الترحيب الحالي*
+
+*👤 اللقب الافتراضي:* 〔 ${cfg.title} 〕
+*📢 إعلانات:* ${cfg.links.ads || 'غير محدد'}
+*📰 صحيفة:* ${cfg.links.news || 'غير محدد'}
+*🔊 آخر واحد دخل:* ${last ? formatMention(last) : 'ما فيه أحد دخل بعد الريستارت'}
+
+*الأوامر:*
+.ت ارثر — المنشن = آخر واحد دخل (بدون تغيير الافتراضي)
+.ت ارثر @فلان — المنشن = فلان
+رد على صورة + .ت ارثر — يرحب بالصورة
+.ترحيب لقب ... — تغيير اللقب الافتراضي
+.ترحيب اعطي @فلان
+.ترحيب شيل @فلان
+.ترحيب صلاحيات
+.ترحيب عدل رابط صحيفة — رد على الرابط
+.ترحيب عدل رابط اعلانات — رد على الرابط
+.ترحيب حذف رابط صحيفة
+.ترحيب حذف رابط اعلانات
+.ترحيب تجربة`,
             mentions: last ? [last] : []
         }, { quoted: m })
         return true
     }
+
     return false
 }
 
 // ─────────── handler العادي — إذا مود النخبة طافي ───────────
 const handler = async (m, { conn, command, text }) => {
+    hookJoinEvent(conn)
     if (isDevMode()) return
     await runWelcomeLogic(m, conn, command, text)
 }
@@ -236,16 +384,7 @@ const handler = async (m, { conn, command, text }) => {
 // ─────────── all — يشتغل دايماً، حتى في مود النخبة ───────────
 handler.all = async (m, { conn }) => {
     try {
-        if (!global._welcomeJoinHooked) {
-            global._welcomeJoinHooked = true
-            conn.ev.on('group-participants.update', async ({ id, participants, action }) => {
-                if (action !== 'add') return
-                for (const p of participants) {
-                    const jid = typeof p === 'string' ? p : (p.id || p.jid)
-                    if (jid) global.lastJoined[id] = jid
-                }
-            })
-        }
+        hookJoinEvent(conn)
         if (isDevMode()) {
             if (m._welcomeDone) return
             m._welcomeDone = true
