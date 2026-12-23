@@ -1098,8 +1098,8 @@ async function startBot() {
     const { state, saveCreds } = authStore
 
     const msgRetryCounterMap = new Map()
-    const msgRetryCounterCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
-    const userDevicesCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
+    const msgRetryCounterCache = new NodeCache({ stdTTL: 15 * 60, checkperiod: 60, useClones: false })
+    const userDevicesCache = new NodeCache({ stdTTL: 5 * 60, checkperiod: 60, useClones: false })
 
     // ✦ الحل: جيب النسخة من واتساب ويب نفسه، مو من ريبو Baileys القديم ✦
     // fetchLatestBaileysVersion كان يرجع 2.3000.1043857760 القديمة كل مرة
@@ -1180,7 +1180,7 @@ async function startBot() {
       keepAliveIntervalMs: 30000,
       retryRequestDelayMs: 250,
       maxRetries: 5,
-      cachedGroupMetadata: (jid) => global.conn?.chats?.[jid] ?? {}
+      cachedGroupMetadata: (jid) => global.conn?.chats?.[jid]
     }
 
     global.conn = makeWASocket(connectionOptions)

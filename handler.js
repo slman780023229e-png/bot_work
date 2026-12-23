@@ -410,25 +410,6 @@ export async function handler(chatUpdate) {
             break
         }
 
-        // البوت نفسه سوى أمر وما انعرف - ينبه المشرفين
-        try {
-            const isBotMsg = m.fromMe || isBotNumber
-            const looksLikeCommand = typeof m.text === 'string' && m.text.trim().startsWith('.')
-            if (isBotMsg && looksLikeCommand && !commandMatched && m.isGroup) {
-                let admins = []
-                try {
-                    const meta = await this.groupMetadata(m.chat)
-                    admins = (meta?.participants || []).filter(p => p.admin === 'admin' || p.admin === 'superadmin').map(p => p.id)
-                } catch {}
-                if (admins.length) {
-                    await this.sendMessage(m.chat, {
-                        text: `⚠️ *تنبيه من البوت*\n\n🤖 البوت سوى أمر وما انعرف:\n\`${m.text.slice(0, 200)}\`\n\n📌 لو كان أمر رفع / طرد، تأكدوا منه يدوياً.`,
-                        mentions: admins
-                    }).catch(() => {})
-                }
-            }
-        } catch {}
-
     } catch (e) { console.error(e) }
 
     try { if (!opts['noprint']) await (await import('./core/print.js')).default(m, this) } catch {}
