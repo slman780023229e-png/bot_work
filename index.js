@@ -81,6 +81,16 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = global.__dirname(import.meta.url)
 global.opts = new Object(yargs(process.argv.slice(2)).exitProcess(false).parse())
 
+// ✦ جديد: قراءة حالة إيقاف البوت
+function getBotStopped() {
+  try {
+    const p = path.join(__dirname, 'bot-state.json')
+    if (!existsSync(p)) return false
+    return JSON.parse(readFileSync(p, 'utf-8')).stopped === true
+  } catch { return false }
+}
+global.getBotStopped = getBotStopped
+
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000
 
 const sessionDir = path.join(__dirname, 'ملف_الاتصال')
@@ -245,8 +255,6 @@ global.db.loadDatabase = async function () {
     const seenIds = new Set()
     for (const doc of docs) {
       const originalId = unsanitizeId(doc._id)
-      // Never delete a database record during startup. If legacy IDs collide
-      // after decoding, keep the first in-memory value and leave both on disk.
       if (seenIds.has(originalId)) {
         console.warn(`[Database] Legacy ID collision in ${category}; preserved document ${doc._id}.`)
         continue
@@ -322,10 +330,8 @@ function isProtectedSessionFile(fileName) {
 async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESSION_FILES) {
   try {
     if (!fs.existsSync(dirPath)) return 0
-
     const entries = await fsPromises.readdir(dirPath, { withFileTypes: true })
     const fileEntries = []
-
     for (const entry of entries) {
       if (!entry.isFile()) continue
       const fullPath = path.join(dirPath, entry.name)
@@ -340,31 +346,22 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         })
       } catch {}
     }
-
     if (fileEntries.length <= maxFiles) return 0
-
     let excessToDelete = fileEntries.length - maxFiles
     const deletableByType = new Map()
     const totalDeletable = []
-
     for (const item of fileEntries) {
       if (item.protected) continue
       if (!deletableByType.has(item.type)) deletableByType.set(item.type, [])
       deletableByType.get(item.type).push(item)
       totalDeletable.push(item)
     }
-
     if (totalDeletable.length === 0 || excessToDelete <= 0) return 0
-
-    // ترتيب كل نوع من الأقدم إلى الأحدث لحذف الأقدم أولاً
     for (const [, list] of deletableByType.entries()) {
       list.sort((a, b) => a.mtimeMs - b.mtimeMs)
     }
-
     const toDeleteSet = new Set()
     const typeKeys = Array.from(deletableByType.keys())
-
-    // توزيع الحذف بالتدريج على الأنواع المختلفة حتى لا يُفرَّغ نوع واحد بالكامل
     while (excessToDelete > 0) {
       let deletedInRound = 0
       for (const type of typeKeys) {
@@ -379,7 +376,6 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
       }
       if (deletedInRound === 0) break
     }
-
     let deletedCount = 0
     for (const targetFile of toDeleteSet) {
       try {
@@ -387,7 +383,6 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         deletedCount++
       } catch {}
     }
-
     if (deletedCount > 0) {
       console.log(
         chalk.cyan(
@@ -395,7 +390,6 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
         )
       )
     }
-
     return deletedCount
   } catch (err) {
     console.warn(chalk.yellow(`⚠️ تعذر تقليص ملفات الجلسة: ${err?.message || err}`))
@@ -409,8 +403,6 @@ async function trimSessionFilesToLimit(dirPath = sessionDir, maxFiles = MAX_SESS
 
 try {
   fs.mkdirSync(sessionDir, { recursive: true })
-
-  // ترحيل الجلسة القديمة إلى المسار الموحد مرة واحدة، دون حذف الأصل.
   const legacySessionDir = path.join(__dirname, global.authFile)
   const localCredsPath = path.join(sessionDir, 'creds.json')
   if (!fs.existsSync(localCredsPath) && fs.existsSync(path.join(legacySessionDir, 'creds.json'))) {
@@ -422,15 +414,12 @@ try {
     }
     console.log(chalk.green('✅ تم نقل نسخة من الجلسة القديمة إلى مجلد ملف_الاتصال مع الحفاظ على الأصل.'))
   }
-
   if (!fs.existsSync(localCredsPath) && process.env.SESSION_DATA?.trim()) {
     fs.writeFileSync(localCredsPath, process.env.SESSION_DATA, 'utf-8')
     console.log(chalk.green('✅ تم تحميل الجلسة من متغير البيئة لعدم وجود ملف اتصال محلي.'))
   } else {
     console.log(chalk.gray('ℹ️ سيتم استخدام مجلد ملف_الاتصال كمسار موحد لملفات الجلسة المحلية.'))
   }
-
-  // تقليص ملفات الجلسة عند البدء إذا تجاوزت 5000 ملف
   trimSessionFilesToLimit(sessionDir, MAX_SESSION_FILES).catch(() => {})
 } catch (e) {
   console.log(chalk.red('⚠️ خطأ في معالجة مسار الجلسة: ' + e.message))
@@ -569,23 +558,18 @@ const backupCreds = async () => {
   }
 }
 
-// عند تسجيل الخروج الصريح فقط: نحفظ مجلد المصادقة كاملاً ثم نبدأ مجلداً جديداً.
-// لا نستخدم هذا الإجراء مع انقطاع الشبكة أو connectionReplaced أو أخطاء 405.
 async function archiveLoggedOutSession() {
   try {
     if (currentAuthStore?.flush) await currentAuthStore.flush()
   } catch (error) {
     console.warn(chalk.yellow('⚠️ تعذر تفريغ بعض بيانات الجلسة قبل الأرشفة:'), error?.message || error)
   }
-
   fs.mkdirSync(respaldoDir, { recursive: true })
   const archiveRoot = path.join(respaldoDir, 'LoggedOutSessions')
   fs.mkdirSync(archiveRoot, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const archivePath = path.join(archiveRoot, `session-${stamp}`)
-
   if (fs.existsSync(sessionDir)) {
-    // rename يحفظ كل ملفات creds/keys معاً، ولا يترك نسخة جزئية.
     fs.renameSync(sessionDir, archivePath)
   }
   fs.mkdirSync(sessionDir, { recursive: true })
@@ -612,6 +596,7 @@ const restoreCreds = async () => {
 }
 
 async function reconnectSubBots() {
+  if (getBotStopped()) return // ✦ جديد: البوتات الفرعية ما تشتغل والبوت موقّف
   const subBotDir = path.resolve('./ArthurSubBot')
   if (!fs.existsSync(subBotDir)) return
   const subBotFolders = fs.readdirSync(subBotDir).filter((f) => fs.statSync(path.join(subBotDir, f)).isDirectory())
@@ -719,7 +704,6 @@ async function _quickTest() {
     spawn('gm'),
     spawn('find', ['--version'])
   ]
-
   const test = await Promise.all(
     procs.map((p) =>
       Promise.race([
@@ -732,7 +716,6 @@ async function _quickTest() {
       ])
     )
   )
-
   const [ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find] = test
   const s = (global.support = { ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find })
   Object.freeze(global.support)
@@ -753,7 +736,6 @@ async function filesInit() {
       const module = await import(file)
       global.plugins[filename] = module.default || module
     } catch (e) {
-      // لا تستخدم conn هنا: قد لا يكون الاتصال قد أُنشئ بعد أثناء تحميل الإضافات.
       const pluginError = e?.stack || e?.message || e
       console.error(`[PLUGIN LOAD ERROR] ${filename}:`, pluginError)
       global.conn?.logger?.error?.(`[PLUGIN LOAD ERROR] ${filename}: ${pluginError}`)
@@ -858,7 +840,6 @@ async function connectionUpdate(update) {
         try {
           restartData = JSON.parse(fs.readFileSync(restartFile, 'utf-8'))
         } catch {}
-
         if (restartData?.jid) {
           const restartText =
             restartData.message ||
@@ -873,7 +854,6 @@ async function connectionUpdate(update) {
             console.error(chalk.yellow('⚠️ Restart notification failed:'), error?.message || error)
           }
         }
-
         try {
           fs.unlinkSync(restartFile)
         } catch {}
@@ -896,8 +876,6 @@ async function connectionUpdate(update) {
 
     console.log(chalk.red(`❌ Connection closed: code=${closeReason}, error=${errorName}, message=${errorMessage || 'n/a'}`))
 
-    // loggedOut (401) هو الحالة الوحيدة التي تسمح بإنشاء ربط جديد.
-    // في Baileys 7.0.0-rc14 قيمة DisconnectReason.loggedOut هي 401.
     const isExplicitLogout =
       statusCode === DisconnectReason.loggedOut ||
       reason === DisconnectReason.loggedOut
@@ -937,7 +915,6 @@ async function connectionUpdate(update) {
       return
     }
 
-    // Connection Failure ليست دليلاً على 405؛ افحص كود الحالة الفعلي فقط.
     if (statusCode === 405 || errorMessage.includes('405')) {
       console.log(chalk.yellow('⚠️ [405] رفض مؤقت/نسخة واتساب؛ إعادة المحاولة دون لمس ملفات الجلسة...'))
       if (isShuttingDown || reconnectTimer) return
@@ -951,7 +928,6 @@ async function connectionUpdate(update) {
     }
 
     if (reason === DisconnectReason.connectionClosed || reason === DisconnectReason.connectionLost) {
-      // لا تسترجع creds.json قديماً عند انقطاع الشبكة؛ اترك مفاتيح الجلسة الحالية كما هي.
       console.log(chalk.bold.magentaBright('انقطع الاتصال مؤقتاً؛ سيتم الحفاظ على الجلسة الحالية وإعادة الاتصال.'))
     } else if (reason === DisconnectReason.badSession) {
       console.log(chalk.bold.yellowBright('⚠️ Bad session من Baileys؛ لم يتم اعتبارها تسجيل خروج ولم يتم حذف بيانات الربط.'))
@@ -1047,7 +1023,16 @@ global.reloadHandler = async function (restatConn, connectionOptions = null, aut
   safeOn('creds.update', global.conn.credsUpdate)
 
   // ARTHUR GROUP JOIN MONITOR — attach to the active socket after every reload
-  installJoinMonitor(global.conn)
+  // ✦ جديد: نغلّف مستمعاته بفحص الإيقاف عشان ما تشتغل والبوت موقّف
+  try {
+    const ev = global.conn.ev
+    const originalOn = ev.on.bind(ev)
+    ev.on = (event, fn) => originalOn(event, (...args) => {
+      if (getBotStopped()) return
+      return fn(...args)
+    })
+    try { installJoinMonitor(global.conn) } finally { ev.on = originalOn }
+  } catch (e) { console.error('[JoinMonitor]', e) }
 
   isInit = false
   return true
@@ -1091,7 +1076,6 @@ async function startBot() {
     console.log(gold('║') + chalk.gray('              CORE SESSION INITIALIZING       ') + gold('║'))
     console.log(gold('╚══════════════════════════════════════════════╝\n'))
 
-    // المسار الموحد: Baileys يكتب ملفات الاتصال محلياً هنا ويحفظها في الكاش عبر الـ Workflow.
     const authStore = await useMultiFileAuthState(sessionDir)
 
     currentAuthStore = authStore
@@ -1101,9 +1085,6 @@ async function startBot() {
     const msgRetryCounterCache = new NodeCache({ stdTTL: 15 * 60, checkperiod: 60, useClones: false })
     const userDevicesCache = new NodeCache({ stdTTL: 5 * 60, checkperiod: 60, useClones: false })
 
-    // ✦ الحل: جيب النسخة من واتساب ويب نفسه، مو من ريبو Baileys القديم ✦
-    // fetchLatestBaileysVersion كان يرجع 2.3000.1043857760 القديمة كل مرة
-    // fetchLatestWaWebVersion يجيبها من web.whatsapp.com/sw.js وهي الحية
     let version
     try {
       let latestVersion = null
@@ -1125,7 +1106,6 @@ async function startBot() {
         throw new Error('no fresh version')
       }
     } catch {
-      // احتياطي أجدد من القديمة - نسخة واتساب ويب الحية
       version = [2, 3000, 1056109635]
       console.log(chalk.yellow(`⚠️ Could not fetch fresh WaWeb version. Using fallback: ${version.join('.')}`))
     }
@@ -1291,9 +1271,6 @@ setInterval(async () => {
   console.log(chalk.bold.cyanBright('[🧹] Temporary files cleaned'))
 }, 1000 * 60 * 3)
 
-// Authentication/pre-key files are intentionally not auto-pruned.
-// Removing old keys without Baileys lifecycle knowledge can invalidate a session.
-
 process.on('unhandledRejection', (error) => {
   console.error(chalk.red('❌ Unhandled rejection:'), error?.stack || error?.message || error)
 })
@@ -1351,7 +1328,3 @@ _quickTest()
     return startBot()
   })
   .catch(console.error)
-
-// Do not re-import the entire entry point on file changes: that would create
-// duplicate sockets, timers and process listeners. Plugin/handler hot reload
-// remains enabled through the existing plugin watcher and reloadHandler().
