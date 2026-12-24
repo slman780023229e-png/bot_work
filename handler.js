@@ -7,7 +7,7 @@ import { smsg } from './core/Prototype_core.js'
 import { format } from 'util'
 import { fileURLToPath } from 'url'
 import path, { join } from 'path'
-import { unwatchFile, watchFile, readFileSync, existsSync } from 'fs'
+import { unwatchFile, watchFile, readFileSync, writeFileSync, existsSync } from 'fs' // ✦ جديد: ضفت writeFileSync
 import chalk from 'chalk'
 import fetch from 'node-fetch'
 
@@ -38,6 +38,20 @@ function getDevMode() {
         devModeCacheTime = now
         return devModeCache
     } catch { return devModeCache }
+}
+
+// ═══════════════════════════════════════
+// ✦ جديد: إيقاف / تشغيل البوت بالكامل
+// ═══════════════════════════════════════
+const botStatePath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bot-state.json')
+function getBotStopped() {
+    try {
+        if (!existsSync(botStatePath)) return false
+        return JSON.parse(readFileSync(botStatePath, 'utf-8')).stopped === true
+    } catch { return false }
+}
+function setBotStopped(v) {
+    try { writeFileSync(botStatePath, JSON.stringify({ stopped: v })) } catch {}
 }
 
 // حماية سبام بذاكرة محدودة وتنظيف دوري.
@@ -86,6 +100,31 @@ export async function handler(chatUpdate) {
     if (!chatUpdate) return
     if (!chatUpdate?.messages) return
 
+    let m = chatUpdate.messages[chatUpdate.messages.length - 1]
+    if (!m) return
+
+    // ═══════════════════════════════════════
+    // ✦ جديد: إيقاف كامل - ما يشتغل شي إلا أمر تشغيل من المالك
+    // ═══════════════════════════════════════
+    try {
+        const rawText = (m.message?.conversation || m.message?.extendedTextMessage?.text || '').trim()
+        const cmd = rawText.replace(/^\./, '').trim()
+        const senderNumRaw = String(m.key?.participant || m.key?.remoteJid || '').split('@')[0].split(':')[0].replace(/\D/g, '')
+        const isOwnerRaw = m.key?.fromMe || (global.owner || []).map(String).includes(senderNumRaw)
+
+        if (isOwnerRaw && (cmd === 'ايقاف' || cmd === 'إيقاف')) {
+            setBotStopped(true)
+            await this.sendMessage(m.key.remoteJid, { text: '⛔ تم إيقاف البوت بالكامل.\nاكتب *تشغيل* عشان يرجع يشتغل.' })
+            return
+        }
+        if (getBotStopped()) {
+            if (isOwnerRaw && cmd === 'تشغيل') {
+                setBotStopped(false)
+                await this.sendMessage(m.key.remoteJid, { text: '✅ تم تشغيل البوت.' })
+            }
+            return // واقف: تجاهل كل شي ثاني
+        }
+    } catch {}
 
     // مستمع عام - يشتغل دايماً، حتى في وضع المطورين
     try {
@@ -99,8 +138,6 @@ export async function handler(chatUpdate) {
         }
     } catch {}
 
-    let m = chatUpdate.messages[chatUpdate.messages.length - 1]
-    if (!m) return
     if (global.db.data == null) await global.loadDatabase()
 
     try {
@@ -418,6 +455,7 @@ export async function handler(chatUpdate) {
 }
 
 export async function participantsUpdate({ id, participants, action }) {
+    if (getBotStopped()) return // ✦ جديد
     if (getDevMode()) return
     if (opts['self']) return
     if (this.isInit) return
@@ -444,6 +482,7 @@ export async function participantsUpdate({ id, participants, action }) {
 }
 
 export async function groupsUpdate(groupsUpdate) {
+    if (getBotStopped()) return // ✦ جديد
     if (getDevMode()) return
     if (opts['self']) return
     for (const groupUpdate of groupsUpdate) {
@@ -459,6 +498,7 @@ export async function groupsUpdate(groupsUpdate) {
 }
 
 export async function callUpdate(callUpdate) {
+    if (getBotStopped()) return // ✦ جديد
     for (let nk of callUpdate) {
         if (!nk.isGroup && nk.status === 'offer') {
             await this.updateBlockStatus(nk.from, 'block')
@@ -467,6 +507,7 @@ export async function callUpdate(callUpdate) {
 }
 
 export async function deleteUpdate(message) {
+    if (getBotStopped()) return // ✦ جديد
     try {
         const { fromMe, id, participant, remoteJid } = message
         if (fromMe) return
