@@ -693,6 +693,23 @@ async function handleCommand(m, { conn }) {
     )
   }
 
+  // دعم أسلوب النسخة التجريبية: .شطرنج e4 أو .شطرنج e2 e4
+  // كما يدعم استقبال الحركة بدون أمر عبر handler.all.
+  const activeGame = games.get(chat)
+  const moveInput = args.join(' ').trim()
+  if (activeGame && moveInput) {
+    const normalizedMove = moveInput
+      .replace(/^0-0-0$/i, 'O-O-O')
+      .replace(/^0-0$/i, 'O-O')
+    const looksLikeMove =
+      /^[a-h][1-8]\s*[a-h][1-8](?:\s*[qrbn])?$/i.test(normalizedMove) ||
+      /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(normalizedMove) ||
+      /^O-O(?:-O)?$/i.test(normalizedMove) ||
+      /^[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?[!?]*$/i.test(normalizedMove)
+
+    if (looksLikeMove) return play(conn, m, activeGame, normalizedMove)
+  }
+
   if (!games.has(chat)) {
     const menu = `♟️ *أهلاً بك في شطرنج آرثر!*
 
