@@ -1,109 +1,233 @@
-import { Chess } from 'chess.js'
-import sharp from 'sharp'
+const { Chess } = require('chess.js');
+const { createCanvas } = require('canvas');
+const fs = require('fs');
+const path = require('path');
 
-global.chessGames = global.chessGames || {}
+let chessGames = {};
 
-async function sendBoard(conn, m, game, caption) {
-  const size = 640
-  const sq = size / 8
-  const pieces = {
-    k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟'
-  }
+const values = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
 
-  let svg = `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">`
-
-  for (let row = 0; row < 8; row++) {
-    for (let col = 0; col < 8; col++) {
-      let light = (row + col) % 2 === 0
-      svg += `<rect x="${col * sq}" y="${row * sq}" width="${sq}" height="${sq}" fill="${light ? '#f0d9b5' : '#b58863'}"/>`
+function evaluate(chess) {
+    let score = 0;
+    for (let row of chess.board()) {
+        for (let p of row) {
+            if (!p) continue;
+            let v = values[p.type] || 0;
+            score += p.color === 'w' ? v : -v;
+        }
     }
-  }
-
-  let board = game.board()
-  for (let row = 0; row < 8; row++) {
-    for (let col = 0; col < 8; col++) {
-      let piece = board[row][col]
-      if (!piece) continue
-      let isWhite = piece.color === 'w'
-      svg += `<text x="${col * sq + sq / 2}" y="${row * sq + sq / 2 + 28}" font-size="58" text-anchor="middle" fill="${isWhite ? '#ffffff' : '#000000'}" stroke="${isWhite ? '#000000' : '#ffffff'}" stroke-width="1.2">${pieces[piece.type]}</text>`
-    }
-  }
-
-  const files = 'abcdefgh'
-  for (let i = 0; i < 8; i++) {
-    svg += `<text x="${i * sq + 6}" y="${size - 6}" font-size="18" fill="#333">${files[i]}</text>`
-    svg += `<text x="6" y="${i * sq + 22}" font-size="18" fill="#333">${8 - i}</text>`
-  }
-
-  svg += `</svg>`
-
-  let buffer = await sharp(Buffer.from(svg)).png().toBuffer()
-  return conn.sendMessage(m.chat, { image: buffer, caption }, { quoted: m })
+    return score;
 }
 
-function botMove(game) {
-  let moves = game.moves({ verbose: true })
-  if (!moves.length) return null
-  let captures = moves.filter(m => m.captured)
-  let pool = captures.length && Math.random() < 0.8 ? captures : moves
-  let move = pool[Math.floor(Math.random() * pool.length)]
-  return game.move(move.san)
+function getBestMove(chess) {
+    let moves = chess.moves({ verbose: true });
+    if (moves.length === 0) return null;
+    let best = moves[0];
+    let bestScore = -Infinity;
+    let isBlack = chess.turn() === 'b';
+
+    for (let m of moves) {
+        chess.move(m);
+        let s = evaluate(chess);
+        if (isBlack) s = -s;
+        s += Math.random() * 25;
+        if (chess.inCheck()) s += 60;
+        chess.undo();
+        if (s > bestScore) {
+            bestScore = s;
+            best = m;
+        }
+    }
+    return best;
+}
+
+async function drawBoard(chess) {
+    const size = 640;
+    const cell = 80;
+    const canvas = createCanvas(size, size);
+    const ctx = canvas.getContext('2d');
+    const light = '#EBECD0';
+    const dark = '#779556';
+    const board = chess.board();
+
+    ctx.font = 'bold 18px Arial';
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? light : dark;
+            ctx.fillRect(c * cell, r * cell, cell, cell);
+            if (c === 0) {
+                ctx.fillStyle = (r + c) % 2 === 0 ? dark : light;
+                ctx.fillText(String(8 - r), 5, r * cell + 20);
+            }
+            if (r === 7) {
+                ctx.fillStyle = (r + c) % 2 === 0 ? dark : light;
+                ctx.fillText('abcdefgh'[c], c * cell + 62, 635);
+            }
+        }
+    }
+
+    // تظليل الملك إذا عليه كش
+    if (chess.inCheck()) {
+        for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+            let p = board[r][c];
+            if (p && p.type === 'k' && p.color === chess.turn()) {
+                ctx.fillStyle = 'rgba(255,0,0,0.55)';
+                ctx.beginPath();
+                ctx.arc(c * cell + 40, r * cell + 40, 38, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+    }
+
+    const pieces = {
+        wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+        bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+    };
+
+    ctx.font = '58px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            let p = board[r][c];
+            if (!p) continue;
+            let char = pieces[p.color + p.type.toUpperCase()];
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillText(char, c * cell + 42, r * cell + 43);
+            ctx.fillStyle = p.color === 'w' ? '#FFFFFF' : '#111111';
+            ctx.fillText(char, c * cell + 40, r * cell + 40);
+        }
+    }
+
+    const out = path.join(__dirname, 'chess.png');
+    fs.writeFileSync(out, canvas.toBuffer('image/png'));
+    return out;
+}
+
+async function sendBoard(conn, jid, game, text, mentions = []) {
+    const img = await drawBoard(game.chess);
+    let turnName = game.chess.turn() === 'w' ? game.whiteName : game.blackName;
+    let msg = `${text}\n\n*الدور على:* ${turnName}\n*عدد الحركات:* ${game.chess.history().length}\n\nاكتب حركتك مثل: \`e4\` أو \`Nf3\``;
+    if (game.chess.inCheck()) msg += `\n\n⚠️ *كش!*`;
+    await conn.sendMessage(jid, { image: { url: img }, caption: msg, mentions });
 }
 
 let handler = async (m, { conn, args, usedPrefix }) => {
-  let id = m.chat
-  let input = (args[0] || '').trim()
+    const jid = m.chat;
+    const sender = m.sender;
+    const senderName = m.pushName || 'اللاعب';
+    const text = (args.join(' ') || '').trim().toLowerCase();
 
-  if (!input || input === 'جديد' || input === 'ابدأ') {
-    let game = new Chess()
-    global.chessGames[id] = { game, player: m.sender }
-    return sendBoard(conn, m, game,
-      `♟️ *بدأت لعبة الشطرنج*\nانت الأبيض، وانا الأسود\n\nحرك كذا:\n*${usedPrefix}شطرنج e4*\n*${usedPrefix}شطرنج Nf3*\n\nللاستسلام: *${usedPrefix}شطرنج استسلام*`)
-  }
+    // جلب المنشن بالطريقة الصحيحة لواتساب
+    const ctxInfo = m.message?.extendedTextMessage?.contextInfo || m.message?.imageMessage?.contextInfo || {};
+    const mentioned = ctxInfo.mentionedJid || [];
 
-  let data = global.chessGames[id]
-  if (!data) return m.reply(`ما في لعبة شغالة\nابدأ بـ *${usedPrefix}شطرنج*`)
+    if (text === '' || text === 'بوت' || text === 'bot' || text === 'start') {
+        if (chessGames[jid]) return m.reply('فيه لعبة شغالة هنا، اكتب *شطرنج انهاء* عشان تلغيها');
+        chessGames[jid] = {
+            chess: new Chess(),
+            mode: 'bot',
+            white: sender,
+            black: 'bot',
+            whiteName: senderName,
+            blackName: 'البوت 🤖'
+        };
+        await sendBoard(conn, jid, chessGames[jid], '♟️ *لعبة شطرنج بدأت!*\nانت الأبيض ضد البوت');
+        return;
+    }
 
-  if (input === 'استسلام') {
-    delete global.chessGames[id]
-    return m.reply('🏳️ استسلمت، فاز البوت')
-  }
+    if (mentioned.length > 0) {
+        if (chessGames[jid]) return m.reply('فيه لعبة شغالة هنا');
+        let opp = mentioned[0];
+        if (opp === sender) return m.reply('ما تقدر تلعب ضد نفسك!');
+        chessGames[jid] = {
+            chess: new Chess(),
+            mode: 'pvp',
+            white: sender,
+            black: opp,
+            whiteName: senderName,
+            blackName: '@' + opp.split('@')[0]
+        };
+        await sendBoard(conn, jid, chessGames[jid], '♟️ *لعبة 1 ضد 1 بدأت!*', [sender, opp]);
+        return;
+    }
 
-  if (input === 'رقعة') {
-    return sendBoard(conn, m, data.game, 'هذي الرقعة الحين')
-  }
+    if (['انهاء', 'الغاء', 'استسلام', 'end'].includes(text)) {
+        if (!chessGames[jid]) return m.reply('ما فيه لعبة شغالة');
+        delete chessGames[jid];
+        return m.reply('تم إنهاء اللعبة ✅');
+    }
 
-  let game = data.game
-  let myMove
-  try {
-    myMove = game.move(input)
-  } catch {
-    return m.reply(`❌ نقلة غير قانونية: *${input}*\nجرب مثال: *${usedPrefix}شطرنج e4*`)
-  }
+    if (!chessGames[jid]) {
+        return m.reply(`♟️ *شطرنج*\n\nاكتب *${usedPrefix}شطرنج* للعب ضد البوت\nأو *${usedPrefix}شطرنج @شخص* للعب ضد صديقك\n\nأمثلة للحركة:\n• e4\n• Nf3\n• e2e4`);
+    }
 
-  if (game.isCheckmate()) {
-    delete global.chessGames[id]
-    return sendBoard(conn, m, game, `🏆 كش مات! لعبت *${myMove.san}* وفزت عليّ`)
-  }
-  if (game.isDraw()) {
-    delete global.chessGames[id]
-    return m.reply('🤝 تعادل')
-  }
+    let game = chessGames[jid];
+    let chess = game.chess;
 
-  let reply = botMove(game)
+    if (game.mode === 'pvp') {
+        let expected = chess.turn() === 'w' ? game.white : game.black;
+        if (sender !== expected) return m.reply('مو دورك الحين!');
+    }
 
-  if (game.isCheckmate()) {
-    delete global.chessGames[id]
-    return sendBoard(conn, m, game, `♟️ لعبت *${myMove.san}*، وانا لعبت *${reply.san}*\n🏆 كش مات، فزت عليك`)
-  }
+    // تجهيز الحركة - يقبل e2e4 و e4 و Nf3 و e8=q
+    let moveInput = text;
+    let moveObj = null;
 
-  let check = game.isCheck() ? '\n⚠️ كش! ملكك في خطر' : ''
-  return sendBoard(conn, m, game,
-    `✅ لعبت *${myMove.san}*\n🤖 انا لعبت *${reply.san}*${check}\n\nدورك، مثال: *${usedPrefix}شطرنج Nf3*`)
-}
+    if (/^[a-h][1-8][a-h][1-8][qrnb]?$/.test(text)) {
+        moveObj = { from: text.slice(0, 2), to: text.slice(2, 4), promotion: text[4] || 'q' };
+    } else if (/^[a-h][1-8][qrnb]$/.test(text) || /^[a-h]x?[1-8][qrnb]$/.test(text)) {
+        // ترقية مثل e8q
+        moveObj = text;
+    } else {
+        moveObj = text;
+    }
 
-handler.help = ['شطرنج']
-handler.tags = ['game']
-handler.command = ['شطرنج', 'chess']
+    let move;
+    try {
+        move = chess.move(moveObj);
+    } catch {
+        return m.reply('حركة غلط! جرب: `e4` أو `Nf3` أو `e2e4`');
+    }
 
-export default handler
+    // بعد حركة اللاعب - فحص الفوز
+    if (chess.isCheckmate()) {
+        let winnerName = game.mode === 'bot' ? senderName : (chess.turn() === 'b' ? game.whiteName : game.blackName);
+        await sendBoard(conn, jid, game, `🏆 *كش مات!* فاز ${winnerName}`, [game.white, game.black].filter(x => x && x.includes('@')));
+        delete chessGames[jid];
+        return;
+    }
+    if (chess.isDraw() || chess.isStalemate() || chess.isThreefoldRepetition() || chess.isInsufficientMaterial()) {
+        await sendBoard(conn, jid, game, '🤝 *تعادل!*');
+        delete chessGames[jid];
+        return;
+    }
+
+    if (game.mode === 'bot') {
+        let botMove = getBestMove(chess);
+        if (botMove) chess.move(botMove);
+
+        if (chess.isCheckmate()) {
+            await sendBoard(conn, jid, game, '🏆 *البوت فاز عليك!* كش مات');
+            delete chessGames[jid];
+            return;
+        }
+        if (chess.isDraw() || chess.isStalemate()) {
+            await sendBoard(conn, jid, game, '🤝 *تعادل!*');
+            delete chessGames[jid];
+            return;
+        }
+        await sendBoard(conn, jid, game, `✅ لعبت: *${move.san}*\n🤖 البوت لعب: *${botMove.san}*`);
+        return;
+    }
+
+    // لعب شخص ضد شخص
+    let mentions = [game.white, game.black].filter(x => x && x.includes('@'));
+    await sendBoard(conn, jid, game, `✅ لعبت: *${move.san}*`, mentions);
+};
+
+handler.help = ['شطرنج'];
+handler.tags = ['game'];
+handler.command = /^(شطرنج|chess)$/i;
+module.exports = handler;
