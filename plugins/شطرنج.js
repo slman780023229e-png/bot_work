@@ -168,7 +168,7 @@ async function getAvatar(conn, jid) {
 }
 async function renderBoard(conn, chat, game, caption, quoted = null) {
   const size = 720, cell = 90, boardTop = 190, boardLeft = 90
-  let svg = `<svg width="900" height="940" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101827"/><stop offset="1" stop-color="#26364d"/></linearGradient></defs><rect width="900" height="940" rx="34" fill="url(#bg)"/><text x="450" y="55" text-anchor="middle" font-size="28" font-weight="bold" fill="#f5d99a">ARTHUR CHESS</text><text x="450" y="100" text-anchor="middle" font-size="22" fill="#ffffff">${xml(mention(game.white))} ${game.mode === 'bot' ? '⚔️ 🤖 آرثر' : '⚔️ ' + xml(mention(game.black))}</text><text x="450" y="143" text-anchor="middle" font-size="18" fill="#d7e1ee">${xml(caption.replace(/\*/g, '').slice(0, 65))}</text>`
+  let svg = `<svg width="900" height="980" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101827"/><stop offset="1" stop-color="#26364d"/></linearGradient></defs><rect width="900" height="940" rx="34" fill="url(#bg)"/><text x="450" y="55" text-anchor="middle" font-size="28" font-weight="bold" fill="#f5d99a">ARTHUR CHESS</text><text x="450" y="100" text-anchor="middle" font-size="22" fill="#ffffff">${xml(mention(game.white))} ${game.mode === 'bot' ? '⚔️ 🤖 آرثر' : '⚔️ ' + xml(mention(game.black))}</text><text x="450" y="143" text-anchor="middle" font-size="18" fill="#d7e1ee">${xml(caption.replace(/\*/g, '').slice(0, 65))}</text>`
   const board = game.chess.board(), last = game.chess.history({ verbose: true }).at(-1)
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     const x = boardLeft + c * cell, y = boardTop + r * cell
@@ -178,10 +178,11 @@ async function renderBoard(conn, chat, game, caption, quoted = null) {
     svg += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="${isLast ? '#d6b94f' : light ? '#f0d9b5' : '#b58863'}"/>`
     const p = board[r][c]
     if (p) svg += `<text x="${x + 45}" y="${y + 65}" text-anchor="middle" font-size="65" font-family="DejaVu Sans, Segoe UI Symbol, serif" fill="${p.color === 'w' ? '#fffdf5' : '#171717'}" stroke="${p.color === 'w' ? '#252525' : '#f7ead7'}" stroke-width="1.5" paint-order="stroke">${PIECES[p.type]}</text>`
-    if (c === 0) svg += `<text x="${x + 5}" y="${y + 17}" font-size="14" font-weight="bold" fill="${light ? '#9b7956' : '#f0d9b5'}">${8-r}</text>`
-    if (r === 7) svg += `<text x="${x + 76}" y="${y + 84}" font-size="14" font-weight="bold" fill="${light ? '#9b7956' : '#f0d9b5'}">${'abcdefgh'[c]}</text>`
+    // إحداثيات الرقعة في الهوامش الخارجية لتظهر بوضوح
+    if (c === 0) svg += `<text x="62" y="${y + 50}" text-anchor="middle" dominant-baseline="middle" font-size="24" font-weight="bold" font-family="DejaVu Sans, Arial, sans-serif" fill="#f5d99a" stroke="#101827" stroke-width="1.5" paint-order="stroke">${8-r}</text>`
+    if (r === 7) svg += `<text x="${x + 45}" y="${boardTop + size + 42}" text-anchor="middle" font-size="24" font-weight="bold" font-family="DejaVu Sans, Arial, sans-serif" fill="#f5d99a" stroke="#101827" stroke-width="1.5" paint-order="stroke">${'abcdefgh'[c]}</text>`
   }
-  svg += `<rect x="${boardLeft}" y="${boardTop}" width="${size}" height="${size}" rx="4" fill="none" stroke="#e7c982" stroke-width="5"/><text x="450" y="925" text-anchor="middle" font-size="17" fill="#cbd5e1">المستوى: ${game.mode === 'bot' ? LEVELS[game.level].name : 'لاعب ضد لاعب'}</text></svg>`
+  svg += `<rect x="${boardLeft}" y="${boardTop}" width="${size}" height="${size}" rx="4" fill="none" stroke="#e7c982" stroke-width="5"/><text x="450" y="970" text-anchor="middle" font-size="17" fill="#cbd5e1">المستوى: ${game.mode === 'bot' ? LEVELS[game.level].name : 'لاعب ضد لاعب'}</text></svg>`
   try {
     let image = await sharp(Buffer.from(svg)).png().toBuffer()
     const player = game.mode === 'bot' ? game.white : game.white
@@ -298,6 +299,7 @@ async function handleCommand(m, { conn }) {
   }
   if (opponent) return startPvP(conn, chat, m, opponent)
   if (['تعليم', 'تعلم'].includes(sub)) return startBot(conn, chat, m, true)
+  if (['لعب', 'ابدأ', 'ابدأ اللعب', 'ضد آرثر', 'ضد ارثر'].includes(sub)) return startBot(conn, chat, m, false)
   if (['سهل', 'متوسط', 'صعب', 'easy', 'medium', 'hard'].includes(sub)) {
     const game = games.get(chat)
     if (!game || game.mode !== 'bot') return conn.sendMessage(chat, { text: frame('ابدأ مباراة ضد آرثر أولاً، ثم اختر الصعوبة.') }, { quoted: m })
@@ -331,11 +333,47 @@ async function handleCommand(m, { conn }) {
     if (sub === 'استسلام') await recordResult(game, winner)
     return finish(conn, chat, game, sub === 'استسلام' ? `🏳️ ${mention(m.sender)} استسلم! فاز ${mention(winner)}.` : 'تم إنهاء المباراة. ✅', m)
   }
-  if (!games.has(chat)) return startBot(conn, chat, m, false)
+  if (!games.has(chat)) {
+    const menu = `♟️ *أهلاً بك في شطرنج آرثر!*
+
+اختر طريقة اللعب:
+
+1️⃣ *ضد آرثر*
+اكتب: *.شطرنج لعب*
+
+2️⃣ *تعلم الشطرنج*
+اكتب: *.شطرنج تعليم*
+سأشرح لك الحركات وأعطيك نصائح أثناء اللعب.
+
+3️⃣ *تحدي صديق*
+اكتب: *.شطرنج @منشن*
+ثم ينتظر صديقك ويكتب: *.شطرنج قبول* أو *.شطرنج رفض*.
+
+🎚️ *مستويات آرثر*
+بعد بدء اللعب اكتب:
+• *.شطرنج صعوبة سهل*
+• *.شطرنج صعوبة متوسط*
+• *.شطرنج صعوبة صعب*
+
+🎮 *طريقة تحريك القطع*
+اكتب المربع الحالي ثم المربع الجديد:
+مثال: *e2 e4*
+أو اكتب الحركة المختصرة: *e4*
+
+📌 *أوامر أثناء المباراة*
+• *.شطرنج تراجع* — التراجع عن آخر حركة
+• *.شطرنج حالة* — عرض الرقعة والحالة
+• *.شطرنج استسلام* — الاستسلام
+• *.شطرنج انهاء* — إنهاء المباراة
+• *.شطرنج احصائياتي* — إحصائياتك
+
+ابدأ باختيار أحد الخيارات أعلاه ❤️`
+    return conn.sendMessage(chat, { text: frame(menu) }, { quoted: m })
+  }
 }
 
 const handler = async (m, ctx) => handleCommand(m, ctx)
-handler.help = ['شطرنج', 'شطرنج تعليم', 'شطرنج صعوبة سهل|متوسط|صعب', 'شطرنج @شخص']
+handler.help = ['شطرنج', 'شطرنج لعب', 'شطرنج تعليم', 'شطرنج صعوبة سهل|متوسط|صعب', 'شطرنج @شخص']
 handler.tags = ['game']
 handler.command = /^(شطرنج|chess)$/i
 handler.all = async (m, ctx) => {
