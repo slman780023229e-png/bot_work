@@ -1,8 +1,3 @@
-// plugins/شطرنج.js
-// ✧ ARTHUR CHESS V4.1
-// Baileys 7.0.0-rc14
-// Chess.js + Sharp + SVG — بدون Canvas
-
 import { Chess } from 'chess.js'
 import sharp from 'sharp'
 import fs from 'fs'
@@ -10,7 +5,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 
 // ============================================
-// الإعدادات
+// ARTHUR CHESS V5 — SHARP EDITION
 // ============================================
 
 const __filename = fileURLToPath(import.meta.url)
@@ -20,28 +15,12 @@ const DB_DIR = path.join(__dirname, '../database')
 const DB_FILE = path.join(DB_DIR, 'chess.json')
 
 const games = new Map()
-const challenges = new Map()
-const processedMessages = new Map()
+const processed = new Map()
 
 const LEVELS = {
-  easy: {
-    name: 'سهل',
-    depth: 1,
-    blunder: 0.35,
-    maxNodes: 2500
-  },
-  medium: {
-    name: 'متوسط',
-    depth: 2,
-    blunder: 0.12,
-    maxNodes: 6500
-  },
-  hard: {
-    name: 'صعب',
-    depth: 3,
-    blunder: 0.02,
-    maxNodes: 12000
-  }
+  easy: { name: 'سهل', depth: 1, random: 0.35, nodes: 2500 },
+  medium: { name: 'متوسط', depth: 2, random: 0.10, nodes: 6500 },
+  hard: { name: 'صعب', depth: 3, random: 0.02, nodes: 12000 }
 }
 
 const PIECES = {
@@ -49,24 +28,12 @@ const PIECES = {
   bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟'
 }
 
-const VALUES = {
-  p: 100,
-  n: 320,
-  b: 335,
-  r: 500,
-  q: 900,
-  k: 20000
-}
-
-const COLORS = {
-  light: '#F0D9B5',
-  dark: '#B58863',
-  selected: '#F7EC5A',
-  last: '#BACA44'
+const VALUE = {
+  p: 100, n: 320, b: 335, r: 500, q: 900, k: 20000
 }
 
 // ============================================
-// قاعدة الإحصائيات
+// DATABASE
 // ============================================
 
 function loadDB() {
@@ -76,178 +43,310 @@ function loadDB() {
     }
 
     if (!fs.existsSync(DB_FILE)) {
-      fs.writeFileSync(
-        DB_FILE,
-        JSON.stringify({ players: {} }, null, 2)
-      )
+      fs.writeFileSync(DB_FILE, JSON.stringify({ players: {} }, null, 2))
     }
 
-    const data = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
-
-    if (!data.players) data.players = {}
-
-    return data
-  } catch (error) {
-    console.error('[CHESS DB]', error)
+    const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
+    if (!db.players) db.players = {}
+    return db
+  } catch (e) {
+    console.error('[CHESS DB]', e)
     return { players: {} }
   }
 }
 
-let database = loadDB()
+let db = loadDB()
 
 function saveDB() {
   try {
-    if (!fs.existsSync(DB_DIR)) {
-      fs.mkdirSync(DB_DIR, { recursive: true })
-    }
-
-    fs.writeFileSync(DB_FILE, JSON.stringify(database, null, 2))
-  } catch (error) {
-    console.error('[CHESS SAVE]', error)
+    fs.mkdirSync(DB_DIR, { recursive: true })
+    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
+  } catch (e) {
+    console.error('[CHESS SAVE]', e)
   }
 }
 
-function getStats(id) {
-  if (!database.players[id]) {
-    database.players[id] = {
+function stats(id) {
+  if (!db.players[id]) {
+    db.players[id] = {
       played: 0,
       wins: 0,
       losses: 0,
       draws: 0
     }
   }
-
-  return database.players[id]
+  return db.players[id]
 }
 
-function updateStats(winner, loser, draw = false) {
+function recordResult(winner, loser, draw = false) {
   if (draw) {
-    if (winner) getStats(winner).draws++
-    if (loser && loser !== winner) getStats(loser).draws++
+    if (winner) stats(winner).draws++
+    if (loser && loser !== winner) stats(loser).draws++
   } else {
     if (winner) {
-      getStats(winner).played++
-      getStats(winner).wins++
+      stats(winner).played++
+      stats(winner).wins++
     }
-
     if (loser) {
-      getStats(loser).played++
-      getStats(loser).losses++
+      stats(loser).played++
+      stats(loser).losses++
     }
   }
-
   saveDB()
 }
 
 // ============================================
-// أدوات عامة
+// UTILITIES
 // ============================================
 
-function getName(m) {
-  return (
-    m.pushName ||
-    m.name ||
-    m.sender?.split('@')[0] ||
-    'لاعب'
-  )
-}
+const nameOf = m =>
+  m.pushName || m.name || m.sender?.split('@')[0] || 'لاعب'
 
-function getMention(id) {
-  return id ? `@${id.split('@')[0]}` : 'لاعب'
+const mentionName = id =>
+  '@' + String(id || '').split('@')[0]
+
+function duplicate(m) {
+  const id = m.key?.id
+  if (!id) return false
+
+  const now = Date.now()
+
+  for (const [key, time] of processed) {
+    if (now - time > 30000) processed.delete(key)
+  }
+
+  if (processed.has(id)) return true
+
+  processed.set(id, now)
+
+  if (processed.size > 1500) {
+    const first = processed.keys().next().value
+    processed.delete(first)
+  }
+
+  return false
 }
 
 function getGame(chat) {
   return games.get(chat)
 }
 
-function cleanOldMessages() {
-  const now = Date.now()
+function newGame(m, mode, level = 'medium') {
+  return {
+    chess: new Chess(),
+    mode,
+    level,
+    white: m.sender,
+    black: mode === 'bot' || mode === 'teach' ? 'ARTHUR' : null,
+    whiteName: nameOf(m),
+    blackName: mode === 'bot' || mode === 'teach'
+      ? 'آرثر'
+      : 'بانتظار اللاعب',
+    players: [m.sender],
+    started: Date.now(),
+    busy: false,
+    moves: []
+  }
+}
 
-  for (const [id, time] of processedMessages) {
-    if (now - time > 30000) {
-      processedMessages.delete(id)
+// ============================================
+// BOARD SVG
+// ============================================
+
+function xml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function makeSVG(game) {
+  const chess = game.chess
+  const board = chess.board()
+
+  const size = 720
+  const start = 48
+  const cell = 78
+  const end = start + cell * 8
+
+  let svg = `
+  <svg xmlns="http://www.w3.org/2000/svg"
+       width="${size}" height="${size}"
+       viewBox="0 0 720 720">
+
+    <defs>
+      <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="3" stdDeviation="2"
+          flood-color="#000000" flood-opacity=".45"/>
+      </filter>
+    </defs>
+
+    <rect width="720" height="720" rx="24" fill="#171923"/>
+
+    <text x="360" y="28"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="20"
+      font-weight="bold"
+      fill="#F5DFAE">ARTHUR CHESS</text>
+
+    <rect x="${start - 3}" y="${start - 3}"
+      width="${cell * 8 + 6}" height="${cell * 8 + 6}"
+      rx="5" fill="#D5B77A"/>
+  `
+
+  const last = game.moves.at(-1)
+
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const x = start + col * cell
+      const y = start + row * cell
+
+      const square = 'abcdefgh'[col] + (8 - row)
+
+      let color = (row + col) % 2 === 0
+        ? '#F0D9B5'
+        : '#B58863'
+
+      if (
+        last &&
+        (last.from === square || last.to === square)
+      ) {
+        color = '#BACA44'
+      }
+
+      svg += `
+        <rect x="${x}" y="${y}"
+          width="${cell}" height="${cell}"
+          fill="${color}"/>
+      `
+
+      const piece = board[row][col]
+
+      if (piece) {
+        const symbol = PIECES[piece.color + piece.type]
+        const white = piece.color === 'w'
+
+        svg += `
+          <text
+            x="${x + cell / 2}"
+            y="${y + 57}"
+            text-anchor="middle"
+            font-family="DejaVu Sans, Noto Sans Symbols 2, Segoe UI Symbol, Arial Unicode MS, sans-serif"
+            font-size="55"
+            fill="${white ? '#FFFFFF' : '#171717'}"
+            stroke="${white ? '#292929' : '#FFFFFF'}"
+            stroke-width="1"
+            paint-order="stroke"
+            filter="url(#shadow)">
+            ${symbol}
+          </text>
+        `
+      }
     }
   }
 
-  if (processedMessages.size > 1000) {
-    const keys = [...processedMessages.keys()]
-    for (const key of keys.slice(0, 300)) {
-      processedMessages.delete(key)
-    }
+  // أرقام الصفوف: خارج الرقعة وعلى خلفية واضحة
+  for (let row = 0; row < 8; row++) {
+    const y = start + row * cell + 43
+
+    svg += `
+      <text x="25" y="${y}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="20"
+        font-weight="bold"
+        fill="#FFFFFF">${8 - row}</text>
+
+      <text x="${end + 23}" y="${y}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="20"
+        font-weight="bold"
+        fill="#FFFFFF">${8 - row}</text>
+    `
   }
+
+  // أحرف الأعمدة
+  for (let col = 0; col < 8; col++) {
+    const x = start + col * cell + 39
+
+    svg += `
+      <text x="${x}" y="${end + 27}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="19"
+        font-weight="bold"
+        fill="#FFFFFF">${'abcdefgh'[col]}</text>
+    `
+  }
+
+  svg += `
+    <text x="48" y="710"
+      font-family="Arial" font-size="13"
+      fill="#E9D9B5">${xml(game.whiteName)}</text>
+
+    <text x="672" y="710"
+      text-anchor="end"
+      font-family="Arial" font-size="13"
+      fill="#E9D9B5">${xml(game.blackName)}</text>
+  `
+
+  svg += '</svg>'
+  return svg
 }
 
-function isDuplicate(m) {
-  const id = m.key?.id
-
-  if (!id) return false
-
-  cleanOldMessages()
-
-  if (processedMessages.has(id)) return true
-
-  processedMessages.set(id, Date.now())
-  return false
+async function boardImage(game) {
+  return sharp(Buffer.from(makeSVG(game)))
+    .png()
+    .toBuffer()
 }
 
-function normalizeMove(input) {
-  return String(input || '')
-    .trim()
-    .replace(/[!?+#]/g, '')
-    .replace(/0-0-0/g, 'O-O-O')
-    .replace(/0-0/g, 'O-O')
-}
-
-function parseMove(chess, input) {
-  const value = normalizeMove(input)
-
-  if (!value) return null
-
-  // SAN مثل e4 أو Nf3 أو O-O
+async function sendBoard(conn, chat, game, extra = '', quoted = null) {
   try {
-    const move = chess.move(value, { strict: false })
-    if (move) return move
-  } catch {}
+    const image = await boardImage(game)
 
-  // UCI مثل e2e4 أو e7e8q
-  const uci = value.match(/^([a-h][1-8])([a-h][1-8])([qrbn])?$/i)
+    const turn = game.chess.turn() === 'w'
+      ? game.whiteName
+      : game.blackName
 
-  if (uci) {
-    try {
-      return chess.move({
-        from: uci[1].toLowerCase(),
-        to: uci[2].toLowerCase(),
-        promotion: (uci[3] || 'q').toLowerCase()
-      })
-    } catch {}
+    const caption = `
+♟️ *ARTHUR CHESS*
+
+${extra}
+
+⚪ الأبيض: ${game.whiteName}
+⚫ الأسود: ${game.blackName}
+
+🎯 الدور: ${turn}
+🧠 الصعوبة: ${LEVELS[game.level]?.name || 'لا يوجد'}
+
+📜 عدد الحركات: ${game.chess.history().length}
+${game.chess.isCheck() ? '⚠️ الملك في كش!' : ''}
+`.trim()
+
+    await conn.sendMessage(
+      chat,
+      { image, caption },
+      quoted ? { quoted } : {}
+    )
+  } catch (e) {
+    console.error('[CHESS IMAGE]', e)
+    await conn.sendMessage(
+      chat,
+      { text: 'تعذر إنشاء صورة الرقعة. تأكد من تثبيت sharp.' },
+      quoted ? { quoted } : {}
+    )
   }
-
-  return null
-}
-
-function getResultText(chess) {
-  if (chess.isCheckmate()) {
-    return chess.turn() === 'w'
-      ? 'فاز الأسود بالكش مات.'
-      : 'فاز الأبيض بالكش مات.'
-  }
-
-  if (chess.isStalemate()) return 'تعادل بسبب الخنق.'
-
-  if (chess.isThreefoldRepetition()) return 'تعادل بسبب تكرار الوضعية.'
-
-  if (chess.isInsufficientMaterial()) return 'تعادل بسبب نقص القطع.'
-
-  if (chess.isDraw()) return 'انتهت المباراة بالتعادل.'
-
-  return null
 }
 
 // ============================================
-// تقييم الرقعة ومحرك آرثر
+// ENGINE
 // ============================================
 
-function evaluateBoard(chess) {
+function evaluate(chess) {
   if (chess.isCheckmate()) {
     return chess.turn() === 'w' ? -100000 : 100000
   }
@@ -257,32 +356,26 @@ function evaluateBoard(chess) {
   let score = 0
   const board = chess.board()
 
-  for (let row = 0; row < 8; row++) {
-    for (let col = 0; col < 8; col++) {
-      const piece = board[row][col]
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = board[r][c]
+      if (!p) continue
 
-      if (!piece) continue
+      let value = VALUE[p.type] || 0
 
-      let value = VALUES[piece.type] || 0
-
-      // تشجيع السيطرة على الوسط
       const center = 3.5 - (
-        Math.abs(3.5 - row) +
-        Math.abs(3.5 - col)
+        Math.abs(3.5 - r) + Math.abs(3.5 - c)
       ) / 2
 
-      if (piece.type !== 'k') {
-        value += center * 7
+      if (p.type !== 'k') value += center * 7
+
+      if (p.type === 'p') {
+        value += p.color === 'w'
+          ? (6 - r) * 5
+          : (r - 1) * 5
       }
 
-      // تشجيع تقدم الجنود
-      if (piece.type === 'p') {
-        value += piece.color === 'w'
-          ? (6 - row) * 5
-          : (row - 1) * 5
-      }
-
-      score += piece.color === 'w' ? value : -value
+      score += p.color === 'w' ? value : -value
     }
   }
 
@@ -293,32 +386,27 @@ function evaluateBoard(chess) {
   return score
 }
 
-function minimax(chess, depth, alpha, beta, maximizing, state) {
+function search(chess, depth, alpha, beta, max, state) {
   state.nodes++
 
   if (
     depth <= 0 ||
     chess.isGameOver() ||
-    state.nodes >= state.maxNodes
+    state.nodes >= state.limit
   ) {
-    return evaluateBoard(chess)
+    return evaluate(chess)
   }
 
   const moves = chess.moves({ verbose: true })
 
-  if (maximizing) {
+  if (max) {
     let best = -Infinity
 
     for (const move of moves) {
       chess.move(move)
 
-      const score = minimax(
-        chess,
-        depth - 1,
-        alpha,
-        beta,
-        false,
-        state
+      const score = search(
+        chess, depth - 1, alpha, beta, false, state
       )
 
       chess.undo()
@@ -326,7 +414,7 @@ function minimax(chess, depth, alpha, beta, maximizing, state) {
       best = Math.max(best, score)
       alpha = Math.max(alpha, best)
 
-      if (beta <= alpha || state.nodes >= state.maxNodes) break
+      if (beta <= alpha || state.nodes >= state.limit) break
     }
 
     return best
@@ -337,13 +425,8 @@ function minimax(chess, depth, alpha, beta, maximizing, state) {
   for (const move of moves) {
     chess.move(move)
 
-    const score = minimax(
-      chess,
-      depth - 1,
-      alpha,
-      beta,
-      true,
-      state
+    const score = search(
+      chess, depth - 1, alpha, beta, true, state
     )
 
     chess.undo()
@@ -351,39 +434,38 @@ function minimax(chess, depth, alpha, beta, maximizing, state) {
     best = Math.min(best, score)
     beta = Math.min(beta, best)
 
-    if (beta <= alpha || state.nodes >= state.maxNodes) break
+    if (beta <= alpha || state.nodes >= state.limit) break
   }
 
   return best
 }
 
-function getBestMove(chess, levelName = 'medium') {
+function bestMove(chess, levelName) {
   const level = LEVELS[levelName] || LEVELS.medium
   const moves = chess.moves({ verbose: true })
 
   if (!moves.length) return null
 
-  // احتمال ارتكاب خطأ في المستوى السهل والمتوسط
-  if (Math.random() < level.blunder) {
+  if (Math.random() < level.random) {
     return moves[Math.floor(Math.random() * moves.length)]
   }
 
   const maximizing = chess.turn() === 'w'
 
-  let bestMove = null
+  let best = null
   let bestScore = maximizing ? -Infinity : Infinity
 
   const state = {
     nodes: 0,
-    maxNodes: level.maxNodes
+    limit: level.nodes
   }
 
   for (const move of moves) {
-    if (state.nodes >= state.maxNodes) break
+    if (state.nodes >= state.limit) break
 
     chess.move(move)
 
-    const score = minimax(
+    const score = search(
       chess,
       level.depth - 1,
       -Infinity,
@@ -395,406 +477,197 @@ function getBestMove(chess, levelName = 'medium') {
     chess.undo()
 
     if (
-      bestMove === null ||
+      best === null ||
       (maximizing && score > bestScore) ||
       (!maximizing && score < bestScore)
     ) {
+      best = move
       bestScore = score
-      bestMove = move
     }
   }
 
-  return bestMove || moves[Math.floor(Math.random() * moves.length)]
+  return best || moves[Math.floor(Math.random() * moves.length)]
 }
 
 // ============================================
-// رسم لوحة الشطرنج SVG
+// MOVE PARSER
 // ============================================
 
-function escapeXML(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-}
+function parseMove(chess, input) {
+  const text = String(input || '')
+    .trim()
+    .replace(/[!?]/g, '')
+    .replace(/0-0-0/g, 'O-O-O')
+    .replace(/0-0/g, 'O-O')
 
-function createBoardSVG(chess, game) {
-  const size = 640
-  const square = 70
-  const startX = 40
-  const startY = 40
+  if (!text) return null
 
-  let svg = `
-  <svg xmlns="http://www.w3.org/2000/svg"
-       width="${size}" height="${size}"
-       viewBox="0 0 ${size} ${size}">
-    <defs>
-      <filter id="shadow">
-        <feDropShadow dx="0" dy="3" stdDeviation="3"
-          flood-opacity=".25"/>
-      </filter>
-    </defs>
-
-    <rect width="640" height="640" rx="24" fill="#171923"/>
-    <text x="320" y="27" text-anchor="middle"
-      fill="#E8D8B0" font-size="17"
-      font-family="Arial" font-weight="bold">
-      ARTHUR CHESS
-    </text>
-  `
-
-  const board = chess.board()
-  const lastMove = chess.history({ verbose: true }).at(-1)
-
-  for (let row = 0; row < 8; row++) {
-    for (let col = 0; col < 8; col++) {
-      const x = startX + col * square
-      const y = startY + row * square
-
-      let fill = (row + col) % 2 === 0
-        ? COLORS.light
-        : COLORS.dark
-
-      const file = 'abcdefgh'[col]
-      const rank = String(8 - row)
-      const position = file + rank
-
-      if (
-        lastMove &&
-        (lastMove.from === position || lastMove.to === position)
-      ) {
-        fill = COLORS.last
-      }
-
-      svg += `
-        <rect x="${x}" y="${y}"
-          width="${square}" height="${square}"
-          fill="${fill}"/>
-      `
-
-      if (col === 0) {
-        svg += `
-          <text x="${x + 4}" y="${y + 13}"
-            font-size="11" fill="#49372A"
-            font-family="Arial">${rank}</text>
-        `
-      }
-
-      if (row === 7) {
-        svg += `
-          <text x="${x + square - 8}" y="${y + square - 4}"
-            font-size="11" fill="#49372A"
-            font-family="Arial">${file}</text>
-        `
-      }
-
-      const piece = board[row][col]
-
-      if (piece) {
-        const symbol = PIECES[piece.color + piece.type]
-
-        const color = piece.color === 'w'
-          ? '#FFFFFF'
-          : '#171717'
-
-        const stroke = piece.color === 'w'
-          ? '#252525'
-          : '#FFFFFF'
-
-        svg += `
-          <text x="${x + square / 2}"
-            y="${y + square / 2 + 17}"
-            text-anchor="middle"
-            font-size="49"
-            fill="${color}"
-            stroke="${stroke}"
-            stroke-width="0.7"
-            paint-order="stroke"
-            filter="url(#shadow)"
-            font-family="DejaVu Sans, Arial">
-            ${symbol}
-          </text>
-        `
-      }
-    }
-  }
-
-  const whiteName = escapeXML(game.whiteName || 'الأبيض')
-  const blackName = escapeXML(game.blackName || 'الأسود')
-
-  svg += `
-    <text x="40" y="624"
-      font-size="14" fill="#F0D9B5"
-      font-family="Arial">${whiteName}</text>
-
-    <text x="600" y="624"
-      text-anchor="end"
-      font-size="14" fill="#F0D9B5"
-      font-family="Arial">${blackName}</text>
-  `
-
-  svg += '</svg>'
-
-  return svg
-}
-
-async function renderBoard(chess, game) {
-  const svg = createBoardSVG(chess, game)
-
-  return await sharp(Buffer.from(svg))
-    .png()
-    .toBuffer()
-}
-
-// ============================================
-// إرسال اللوحة
-// ============================================
-
-async function sendBoard(
-  conn,
-  chat,
-  game,
-  caption = '',
-  quoted = null
-) {
+  // SAN: e4, Nf3, O-O
   try {
-    const image = await renderBoard(game.chess, game)
+    const move = chess.move(text, { strict: false })
+    if (move) return move
+  } catch {}
 
-    const text = `
-♟️ *ARTHUR CHESS*
+  // UCI: e2e4, e7e8q
+  const match = text.match(
+    /^([a-h][1-8])([a-h][1-8])([qrbn])?$/i
+  )
 
-${caption}
-
-⚪ الأبيض: ${game.whiteName}
-⚫ الأسود: ${game.blackName}
-
-🎯 الدور الحالي: ${
-  game.chess.turn() === 'w'
-    ? game.whiteName
-    : game.blackName
-}
-
-${game.chess.isCheck() ? '⚠️ كش!' : ''}
-`.trim()
-
-    await conn.sendMessage(
-      chat,
-      { image, caption: text },
-      quoted ? { quoted } : {}
-    )
-  } catch (error) {
-    console.error('[CHESS BOARD]', error)
-
-    await conn.sendMessage(
-      chat,
-      { text: 'تعذر رسم لوحة الشطرنج. تحقق من تثبيت sharp.' },
-      quoted ? { quoted } : {}
-    )
+  if (match) {
+    try {
+      return chess.move({
+        from: match[1].toLowerCase(),
+        to: match[2].toLowerCase(),
+        promotion: (match[3] || 'q').toLowerCase()
+      })
+    } catch {}
   }
+
+  return null
 }
 
 // ============================================
-// إنشاء مباراة
+// END GAME
 // ============================================
 
-function createGame(m, mode, level = 'medium') {
-  const sender = m.sender
-
-  return {
-    chess: new Chess(),
-    mode,
-    level,
-    white: sender,
-    black: mode === 'bot' ? 'ARTHUR_BOT' : null,
-    whiteName: getName(m),
-    blackName: mode === 'bot' ? 'آرثر' : 'بانتظار اللاعب',
-    players: [sender],
-    startedAt: Date.now(),
-    busy: false,
-    teaching: mode === 'teach'
+function resultText(chess) {
+  if (chess.isCheckmate()) {
+    return chess.turn() === 'w'
+      ? '🏆 فاز الأسود بالكش مات!'
+      : '🏆 فاز الأبيض بالكش مات!'
   }
+
+  if (chess.isStalemate()) return '🤝 تعادل بسبب الخنق.'
+  if (chess.isThreefoldRepetition()) return '🤝 تعادل بسبب تكرار الوضعية.'
+  if (chess.isInsufficientMaterial()) return '🤝 تعادل بسبب نقص القطع.'
+  if (chess.isDraw()) return '🤝 انتهت المباراة بالتعادل.'
+
+  return null
 }
+
+async function checkEnd(conn, chat, game, m) {
+  const result = resultText(game.chess)
+  if (!result) return false
+
+  if (game.mode === 'pvp') {
+    if (game.chess.isCheckmate()) {
+      const winner = game.chess.turn() === 'w'
+        ? game.black
+        : game.white
+
+      const loser = winner === game.white
+        ? game.black
+        : game.white
+
+      recordResult(winner, loser)
+    } else {
+      recordResult(game.white, game.black, true)
+    }
+  }
+
+  await sendBoard(conn, chat, game, result, m)
+  games.delete(chat)
+
+  return true
+}
+
+// ============================================
+// START GAMES
+// ============================================
 
 async function startBot(conn, m, level = 'medium') {
-  const chat = m.chat
-
-  if (games.has(chat)) {
-    return m.reply('⚠️ توجد مباراة شغالة بالفعل. أنهِها أولاً.')
+  if (getGame(m.chat)) {
+    return m.reply('⚠️ توجد مباراة بالفعل. أنهِها أولاً.')
   }
 
-  const game = createGame(m, 'bot', level)
+  const game = newGame(m, 'bot', level)
+  games.set(m.chat, game)
 
-  games.set(chat, game)
-
-  await sendBoard(
+  return sendBoard(
     conn,
-    chat,
+    m.chat,
     game,
-    `بدأت مباراة ضد آرثر.\nالصعوبة: *${LEVELS[level].name}*\nابدأ بحركة مثل: *e4*`,
+    `🤖 بدأت مباراتك ضد آرثر!\nالصعوبة: *${LEVELS[level].name}*\nابدأ بحركة مثل: *e4*`,
     m
   )
 }
 
 async function startTeach(conn, m) {
-  const chat = m.chat
-
-  if (games.has(chat)) {
-    return m.reply('⚠️ توجد مباراة شغالة بالفعل.')
+  if (getGame(m.chat)) {
+    return m.reply('⚠️ توجد مباراة بالفعل.')
   }
 
-  const game = createGame(m, 'teach', 'easy')
+  const game = newGame(m, 'teach', 'easy')
+  games.set(m.chat, game)
 
-  games.set(chat, game)
-
-  await sendBoard(
+  return sendBoard(
     conn,
-    chat,
+    m.chat,
     game,
-    `📘 *وضع التعليم*\n\nسنتعلم الشطرنج خطوة بخطوة.\nابدأ بحركة *e4* أو اختر أي حركة قانونية.\n\nيمكنك كتابة الحركة مباشرة.`,
+    `📘 *وضع التعليم*\n\nابدأ بحركة e4.\nسأشرح لك الحركات والأخذ والتبييت والكش أثناء اللعب.`,
     m
   )
 }
 
 async function startPvP(conn, m, opponent) {
-  const chat = m.chat
-
-  if (games.has(chat)) {
-    return m.reply('⚠️ توجد مباراة شغالة بالفعل.')
+  if (getGame(m.chat)) {
+    return m.reply('⚠️ توجد مباراة بالفعل.')
   }
 
-  if (!opponent || opponent === m.sender) {
-    return m.reply('اذكر لاعباً آخر لتحديه.')
+  if (!opponent) {
+    return m.reply('اذكر اللاعب الذي تريد تحديه.\nمثال: .شطرنج تحدي @شخص')
   }
 
-  const game = createGame(m, 'pvp')
+  if (opponent === m.sender) {
+    return m.reply('لا يمكنك تحدي نفسك.')
+  }
+
+  const game = newGame(m, 'pvp')
 
   game.black = opponent
-  game.blackName = getMention(opponent)
+  game.blackName = mentionName(opponent)
   game.players = [m.sender, opponent]
 
-  games.set(chat, game)
+  games.set(m.chat, game)
 
-  await conn.sendMessage(
-    chat,
-    {
-      text:
-        `♟️ *تحدي شطرنج جديد!*\n\n` +
-        `⚪ الأبيض: ${getMention(m.sender)}\n` +
-        `⚫ الأسود: ${getMention(opponent)}\n\n` +
-        `بدأت المباراة. الأبيض يبدأ أولاً.\n` +
-        `اكتب حركة مثل e4 أو Nf3.`,
-      mentions: [m.sender, opponent]
-    },
-    { quoted: m }
-  )
+  await conn.sendMessage(m.chat, {
+    text:
+      `♟️ *تحدي شطرنج!*\n\n` +
+      `⚪ الأبيض: ${mentionName(m.sender)}\n` +
+      `⚫ الأسود: ${mentionName(opponent)}\n\n` +
+      `بدأت المباراة. الأبيض يبدأ أولاً.`,
+    mentions: [m.sender, opponent]
+  }, { quoted: m })
 
-  await sendBoard(conn, chat, game, 'بدأ التحدي!', m)
+  return sendBoard(conn, m.chat, game, 'بدأت المباراة!', m)
 }
 
 // ============================================
-// التعليم
+// PLAY MOVE
 // ============================================
-
-function getTeachingText(game, move) {
-  const count = game.chess.history().length
-
-  if (count === 1) {
-    return `📘 *الدرس الأول*\n\nأحسنت! هذه حركة افتتاحية.\nالهدف من الافتتاح هو السيطرة على الوسط وتطوير القطع.`
-  }
-
-  if (count === 2) {
-    return `📘 *الدرس الثاني*\n\nلاحظ كيف يحاول اللاعبان السيطرة على المربعات الوسطى.`
-  }
-
-  if (move?.san?.includes('O-O')) {
-    return `📘 *درس التبييت*\n\nالتبييت يحمي الملك ويُخرج الرخ إلى اللعب.`
-  }
-
-  if (move?.captured) {
-    return `📘 *درس الأخذ*\n\nلقد أخذت قطعة من الخصم. انتبه دائماً إلى القطع التي يحميها الخصم.`
-  }
-
-  if (game.chess.isCheck()) {
-    return `📘 *درس الكش*\n\nملك الخصم في خطر. يجب على اللاعب التالي معالجة الكش.`
-  }
-
-  return `📘 استمر! راقب القطع وحاول حماية الملك والسيطرة على الوسط.`
-}
-
-// ============================================
-// تنفيذ حركة
-// ============================================
-
-async function finishGame(conn, chat, game, m) {
-  const result = getResultText(game.chess)
-
-  if (!result) return false
-
-  let winner = null
-  let loser = null
-
-  if (game.chess.isCheckmate()) {
-    winner = game.chess.turn() === 'w'
-      ? game.black
-      : game.white
-
-    loser = winner === game.white
-      ? game.black
-      : game.white
-
-    if (game.mode === 'pvp') {
-      updateStats(winner, loser)
-    }
-  } else if (game.mode === 'pvp') {
-    updateStats(game.white, game.black, true)
-  }
-
-  games.delete(chat)
-
-  await sendBoard(
-    conn,
-    chat,
-    game,
-    `🏁 *انتهت المباراة!*\n\n${result}`,
-    m
-  )
-
-  return true
-}
 
 async function playMove(conn, m, input) {
-  const chat = m.chat
-  const game = getGame(chat)
-
+  const game = getGame(m.chat)
   if (!game) return false
 
-  if (game.busy) {
-    return true
-  }
+  if (game.busy) return true
 
   const sender = m.sender
 
-  if (game.mode === 'pvp' && !game.players.includes(sender)) {
-    return true
-  }
+  if (game.mode === 'pvp') {
+    if (!game.players.includes(sender)) return true
 
-  if (game.mode !== 'pvp' && sender !== game.white) {
-    return true
-  }
+    const expected = game.chess.turn() === 'w'
+      ? game.white
+      : game.black
 
-  const expectedPlayer = game.chess.turn() === 'w'
-    ? game.white
-    : game.black
-
-  if (game.mode === 'pvp' && sender !== expectedPlayer) {
-    await m.reply('⏳ ليس دورك الآن.')
-    return true
-  }
-
-  if (game.mode === 'bot' && game.chess.turn() !== 'w') {
-    return true
+    if (sender !== expected) {
+      await m.reply('⏳ ليس دورك الآن.')
+      return true
+    }
+  } else {
+    if (sender !== game.white) return true
+    if (game.chess.turn() !== 'w') return true
   }
 
   game.busy = true
@@ -804,63 +677,40 @@ async function playMove(conn, m, input) {
 
     if (!move) {
       await m.reply(
-        '❌ حركة غير صحيحة أو غير قانونية.\n' +
-        'مثال: e4 أو Nf3 أو e2e4'
+        '❌ الحركة غير صحيحة أو غير قانونية.\n\n' +
+        'أمثلة:\n' +
+        'e4\nNf3\ne2e4\nO-O'
       )
       return true
     }
 
-    const lesson = game.teaching
-      ? getTeachingText(game, move)
-      : ''
+    game.moves.push(move)
 
-    const lastMoveText = `♟️ الحركة: *${move.san}*`
-
-    if (await finishGame(conn, chat, game, m)) {
+    if (await checkEnd(conn, m.chat, game, m)) {
       return true
     }
 
-    if (game.mode === 'bot') {
-      const botMove = getBestMove(
-        game.chess,
-        game.level
-      )
+    if (game.mode === 'bot' || game.mode === 'teach') {
+      const bot = bestMove(game.chess, game.level)
 
-      if (botMove) {
-        game.chess.move(botMove)
+      if (bot) {
+        const played = game.chess.move(bot)
+        game.moves.push(played)
       }
 
-      if (await finishGame(conn, chat, game, m)) {
+      if (await checkEnd(conn, m.chat, game, m)) {
         return true
       }
 
-      await sendBoard(
-        conn,
-        chat,
-        game,
-        `${lastMoveText}\n🤖 آرثر لعب: *${botMove?.san || '—'}*\n${lesson}`,
-        m
-      )
-
-      return true
-    }
-
-    if (game.mode === 'teach') {
-      const botMove = getBestMove(game.chess, 'easy')
-
-      if (botMove) {
-        game.chess.move(botMove)
-      }
-
-      if (await finishGame(conn, chat, game, m)) {
-        return true
-      }
+      const explanation = game.mode === 'teach'
+        ? '\n📘 تذكّر: السيطرة على الوسط وتطوير القطع مهمان في الافتتاح.'
+        : ''
 
       await sendBoard(
         conn,
-        chat,
+        m.chat,
         game,
-        `${lastMoveText}\n${lesson}\n🤖 حركة آرثر: *${botMove?.san || '—'}*`,
+        `♟️ حركتك: *${move.san}*\n🤖 آرثر: *${bot?.san || '—'}*${explanation}`,
         m
       )
 
@@ -869,15 +719,15 @@ async function playMove(conn, m, input) {
 
     await sendBoard(
       conn,
-      chat,
+      m.chat,
       game,
-      lastMoveText,
+      `♟️ الحركة: *${move.san}*`,
       m
     )
 
     return true
-  } catch (error) {
-    console.error('[CHESS MOVE]', error)
+  } catch (e) {
+    console.error('[CHESS MOVE]', e)
     await m.reply('حدث خطأ أثناء تنفيذ الحركة.')
     return true
   } finally {
@@ -886,235 +736,174 @@ async function playMove(conn, m, input) {
 }
 
 // ============================================
-// التراجع
+// UNDO / STATUS / STATS
 // ============================================
 
-async function undoMove(conn, m) {
+async function undo(conn, m) {
+  const game = getGame(m.chat)
+
+  if (!game) return m.reply('لا توجد مباراة حالياً.')
+  if (game.busy) return m.reply('انتظر انتهاء الحركة.')
+
+  if (game.mode === 'pvp' && !game.players.includes(m.sender)) return
+  if (game.mode !== 'pvp' && game.white !== m.sender) return
+
+  const count = game.mode === 'pvp' ? 1 : 2
+  let done = 0
+
+  while (done < count && game.chess.history().length) {
+    const move = game.chess.undo()
+    if (!move) break
+    game.moves.pop()
+    done++
+  }
+
+  if (!done) return m.reply('لا توجد حركات للتراجع عنها.')
+
+  return sendBoard(conn, m.chat, game, '↩️ تم التراجع.', m)
+}
+
+async function status(m) {
   const game = getGame(m.chat)
 
   if (!game) return m.reply('لا توجد مباراة حالياً.')
 
-  if (game.busy) return m.reply('انتظر انتهاء الحركة الحالية.')
-
-  if (game.mode === 'pvp' && !game.players.includes(m.sender)) {
-    return
-  }
-
-  if (game.mode !== 'pvp' && game.white !== m.sender) {
-    return
-  }
-
-  const count = game.mode === 'bot' || game.mode === 'teach' ? 2 : 1
-
-  let undone = 0
-
-  for (let i = 0; i < count; i++) {
-    if (!game.chess.history().length) break
-    game.chess.undo()
-    undone++
-  }
-
-  if (!undone) return m.reply('لا توجد حركة للتراجع عنها.')
-
-  await sendBoard(
-    conn,
-    m.chat,
-    game,
-    '↩️ تم التراجع عن الحركة.',
-    m
-  )
-}
-
-// ============================================
-// الحالة والإحصائيات
-// ============================================
-
-async function showStatus(m) {
-  const game = getGame(m.chat)
-
-  if (!game) return m.reply('لا توجد مباراة شغالة حالياً.')
-
+  const history = game.chess.history()
   const turn = game.chess.turn() === 'w'
     ? game.whiteName
     : game.blackName
-
-  const history = game.chess.history()
 
   return m.reply(
     `♟️ *حالة المباراة*\n\n` +
     `⚪ الأبيض: ${game.whiteName}\n` +
     `⚫ الأسود: ${game.blackName}\n` +
     `🎯 الدور: ${turn}\n` +
-    `🎮 الوضع: ${game.mode === 'bot' ? 'ضد آرثر' : game.mode === 'teach' ? 'تعليم' : 'لاعب ضد لاعب'}\n` +
-    `🧠 الصعوبة: ${LEVELS[game.level]?.name || '—'}\n` +
-    `📜 عدد الحركات: ${history.length}\n` +
-    `⏱️ مدة المباراة: ${Math.floor((Date.now() - game.startedAt) / 60000)} دقيقة`
+    `🎮 الوضع: ${game.mode === 'pvp' ? 'ضد لاعب' : game.mode === 'teach' ? 'تعليم' : 'ضد آرثر'}\n` +
+    `🧠 المستوى: ${LEVELS[game.level]?.name || '—'}\n` +
+    `📜 الحركات: ${history.length}\n` +
+    `⏱️ المدة: ${Math.floor((Date.now() - game.started) / 60000)} دقيقة`
   )
 }
 
 async function showStats(m) {
-  const stats = getStats(m.sender)
+  const s = stats(m.sender)
 
   return m.reply(
     `🏆 *إحصائيات الشطرنج*\n\n` +
-    `🎮 المباريات: ${stats.played}\n` +
-    `🥇 الانتصارات: ${stats.wins}\n` +
-    `🥈 الخسائر: ${stats.losses}\n` +
-    `🤝 التعادلات: ${stats.draws}`
+    `🎮 المباريات: ${s.played}\n` +
+    `🥇 الانتصارات: ${s.wins}\n` +
+    `🥈 الخسائر: ${s.losses}\n` +
+    `🤝 التعادلات: ${s.draws}`
   )
 }
 
 // ============================================
-// قائمة المساعدة
+// MAIN MENU
 // ============================================
 
-function getHelp() {
+function menu() {
   return `
-♟️ *ARTHUR CHESS*
+╭━━━〔 ♟️ آرثر شطرنج 〕━━━╮
 
 مرحباً بك في لعبة الشطرنج!
 
-╭━━━〔 🎮 اللعب 〕━━━╮
-│ .شطرنج لعب
-│ .شطرنج صعوبة سهل
-│ .شطرنج صعوبة متوسط
-│ .شطرنج صعوبة صعب
-╰━━━━━━━━━━━━━━╯
+اختر طريقة اللعب بكتابة الأمر:
+
+╭━━━〔 🎮 اللعب ضد آرثر 〕━━━╮
+│ 1 - .شطرنج سهل
+│ 2 - .شطرنج متوسط
+│ 3 - .شطرنج صعب
+╰━━━━━━━━━━━━━━━━╯
 
 ╭━━━〔 📘 التعليم 〕━━━╮
-│ .شطرنج تعليم
+│ 4 - .شطرنج تعليم
 │ تعلم الحركات أثناء اللعب
-╰━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 👥 التحديات 〕━━━╮
-│ .شطرنج تحدي @شخص
-│ تحدي لاعب في المجموعة
-╰━━━━━━━━━━━━━━╯
+╭━━━〔 👥 لاعب ضد لاعب 〕━━━╮
+│ 5 - .شطرنج تحدي @شخص
+│ تحدَّ صديقك في المجموعة
+╰━━━━━━━━━━━━━━━━╯
+
+╭━━━〔 ⚙️ التحكم 〕━━━╮
+│ 6 - .شطرنج حالة
+│ 7 - .شطرنج تراجع
+│ 8 - .شطرنج استسلام
+│ 9 - .شطرنج انهاء
+│ 10 - .شطرنج احصائياتي
+╰━━━━━━━━━━━━━━━━╯
 
 ╭━━━〔 ♟️ الحركات 〕━━━╮
 │ e4
 │ Nf3
 │ e2e4
-│ .شطرنج e4
-│ .شطرنج e2 e4
-╰━━━━━━━━━━━━━━╯
+│ O-O
+╰━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 ⚙️ التحكم 〕━━━╮
-│ .شطرنج حالة
-│ .شطرنج تراجع
-│ .شطرنج استسلام
-│ .شطرنج انهاء
-│ .شطرنج احصائياتي
-╰━━━━━━━━━━━━━━╯
+*اكتب الحركة مباشرة أثناء المباراة.*
 
-*ملاحظة:* اكتب الحركة مباشرة أثناء المباراة.
+╰━━━━━━━━━━━━━━━━━━━━╯
 `.trim()
 }
 
 // ============================================
-// أوامر الإضافة
+// COMMAND HANDLER
 // ============================================
 
-let handler = async (m, { conn, args = [] }) => {
-  const chat = m.chat
-  const commandArgs = args.map(x => String(x))
-  const action = (commandArgs[0] || '').toLowerCase()
+const handler = async (m, { conn, args = [] }) => {
+  const action = String(args[0] || '').toLowerCase()
 
-  if (!action) {
-    return m.reply(getHelp())
+  if (!action) return m.reply(menu())
+
+  const levels = {
+    'سهل': 'easy',
+    'easy': 'easy',
+    'متوسط': 'medium',
+    'medium': 'medium',
+    'صعب': 'hard',
+    'hard': 'hard'
   }
 
-  if (action === 'لعب' || action === 'play') {
-    return startBot(conn, m, 'medium')
+  if (levels[action]) {
+    return startBot(conn, m, levels[action])
   }
 
   if (action === 'تعليم' || action === 'teach') {
     return startTeach(conn, m)
   }
 
-  if (action === 'صعوبة' || action === 'مستوى') {
-    const levelInput = (commandArgs[1] || '').toLowerCase()
-
-    const aliases = {
-      'سهل': 'easy',
-      'easy': 'easy',
-      'متوسط': 'medium',
-      'medium': 'medium',
-      'صعب': 'hard',
-      'hard': 'hard'
-    }
-
-    const level = aliases[levelInput]
-
-    if (!level) {
-      return m.reply(
-        'اختر الصعوبة:\n' +
-        '.شطرنج صعوبة سهل\n' +
-        '.شطرنج صعوبة متوسط\n' +
-        '.شطرنج صعوبة صعب'
-      )
-    }
-
-    return startBot(conn, m, level)
-  }
-
   if (action === 'تحدي' || action === 'challenge') {
-    const opponent = m.mentionedJid?.[0]
-
-    return startPvP(conn, m, opponent)
+    return startPvP(conn, m, m.mentionedJid?.[0])
   }
 
   if (action === 'حالة' || action === 'status') {
-    return showStatus(m)
-  }
-
-  if (
-    action === 'احصائياتي' ||
-    action === 'احصائيات' ||
-    action === 'stats'
-  ) {
-    return showStats(m)
+    return status(m)
   }
 
   if (action === 'تراجع' || action === 'undo') {
-    return undoMove(conn, m)
+    return undo(conn, m)
   }
 
-  if (
-    action === 'استسلام' ||
-    action === 'resign'
-  ) {
-    const game = getGame(chat)
+  if (action === 'احصائياتي' || action === 'احصائيات' || action === 'stats') {
+    return showStats(m)
+  }
+
+  if (action === 'استسلام' || action === 'resign') {
+    const game = getGame(m.chat)
 
     if (!game) return m.reply('لا توجد مباراة حالياً.')
 
-    if (
-      game.mode === 'pvp' &&
-      !game.players.includes(m.sender)
-    ) return
-
-    if (
-      game.mode !== 'pvp' &&
-      game.white !== m.sender
-    ) return
-
-    const winner = game.mode === 'bot'
-      ? 'آرثر'
-      : game.white === m.sender
-        ? game.blackName
-        : game.whiteName
+    if (game.mode === 'pvp' && !game.players.includes(m.sender)) return
+    if (game.mode !== 'pvp' && game.white !== m.sender) return
 
     if (game.mode === 'pvp') {
-      const loser = m.sender
-      const winnerId = game.players.find(id => id !== loser)
-      updateStats(winnerId, loser)
+      const winner = game.players.find(id => id !== m.sender)
+      recordResult(winner, m.sender)
     }
 
-    games.delete(chat)
+    games.delete(m.chat)
 
-    return m.reply(
-      `🏳️ تم الاستسلام!\n🏆 الفائز: ${winner}`
-    )
+    return m.reply('🏳️ تم الاستسلام وإنهاء المباراة.')
   }
 
   if (
@@ -1123,77 +912,60 @@ let handler = async (m, { conn, args = [] }) => {
     action === 'الغاء' ||
     action === 'end'
   ) {
-    const game = getGame(chat)
+    const game = getGame(m.chat)
 
     if (!game) return m.reply('لا توجد مباراة حالياً.')
 
-    if (
-      game.mode === 'pvp' &&
-      !game.players.includes(m.sender)
-    ) return
+    if (game.mode === 'pvp' && !game.players.includes(m.sender)) return
+    if (game.mode !== 'pvp' && game.white !== m.sender) return
 
-    if (
-      game.mode !== 'pvp' &&
-      game.white !== m.sender
-    ) return
-
-    games.delete(chat)
-
-    return m.reply('🛑 تم إنهاء مباراة الشطرنج.')
+    games.delete(m.chat)
+    return m.reply('🛑 تم إنهاء المباراة.')
   }
 
-  // دعم: .شطرنج e4
-  // دعم: .شطرنج e2e4
-  // دعم: .شطرنج e2 e4
+  // دعم كتابة الحركة بعد الأمر:
+  // .شطرنج e4
+  // .شطرنج e2e4
+  // .شطرنج e2 e4
 
-  const input = commandArgs.join(' ')
-
-  if (getGame(chat) && input) {
-    return playMove(conn, m, input)
+  if (getGame(m.chat)) {
+    return playMove(conn, m, args.join(' '))
   }
 
-  return m.reply(getHelp())
+  return m.reply(menu())
 }
 
 handler.command = /^(شطرنج|chess)$/i
 
 // ============================================
-// استقبال الحركات المباشرة
+// DIRECT MOVES
 // ============================================
 
 handler.all = async function (m) {
   if (!m?.message || !m.chat || !m.sender) return
 
   const game = getGame(m.chat)
-
   if (!game) return
 
-  if (isDuplicate(m)) return
+  if (duplicate(m)) return
 
-  let rawText = m.text || m.body || ''
+  const raw = m.text || m.body || ''
+  if (!raw) return
 
-  if (!rawText) return
+  const text = String(raw).trim()
 
-  let text = String(rawText)
-    .trim()
-    .replace(/^[.!/#]\s*/, '')
-
-  // لا نعالج أوامر البوت الأخرى
-  if (/^(شطرنج|chess)\b/i.test(text)) return
-
-  const lower = text.toLowerCase()
+  // تجاهل الأوامر
+  if (/^[.!/#]/.test(text)) return
 
   if (
-    ['استسلام', 'انهاء', 'الغاء', 'إلغاء', 'تراجع'].includes(lower)
-  ) {
-    return
-  }
+    /^(شطرنج|chess|استسلام|انهاء|إلغاء|الغاء|تراجع)$/i.test(text)
+  ) return
 
-  // استقبال SAN و UCI فقط
+  // SAN و UCI
+  const cleaned = text.replace(/[!?]/g, '')
+
   const isMove =
-    /^(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h][1-8][a-h][1-8][qrbn]?)\+?#?$/i.test(
-      text.replace(/[!?]/g, '')
-    )
+    /^(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h][1-8][a-h][1-8][qrbn]?)\+?#?$/i.test(cleaned)
 
   if (!isMove) return
 
