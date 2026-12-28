@@ -1,5 +1,5 @@
 // plugins/جلبمجلد.js
-// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - جلب المجلدات كملف ZIP 📁
+// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - جلب وحذف المجلدات 📁
 
 import fs from 'fs'
 import path from 'path'
@@ -8,7 +8,6 @@ import { promisify } from 'util'
 
 const execAsync = promisify(exec)
 
-// مجلدات ما نبيها تطلع - عشان ما ترسل اشياء ثقيلة او خطيرة
 const EXCLUDE = ['node_modules', '.git', '.cache', '.npm', 'sessions', 'data', 'tmp', '.github']
 
 function getFolders() {
@@ -66,7 +65,6 @@ function countFiles(folderPath) {
 }
 
 async function makeZip(folderName, folderPath, zipPath) {
-    // نحاول بـ archiver اولاً اذا موجود
     try {
         const archiver = (await import('archiver')).default
         const output = fs.createWriteStream(zipPath)
@@ -79,7 +77,6 @@ async function makeZip(folderName, folderPath, zipPath) {
             archive.finalize()
         })
     } catch {
-        // اذا archiver مو موجود، نستخدم امر zip حق السيرفر
         try {
             await execAsync(`cd "${process.cwd()}" && zip -r "${zipPath}" "${folderName}"`)
             return true
@@ -90,18 +87,54 @@ async function makeZip(folderName, folderPath, zipPath) {
 }
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
-    // ✅ للمالك فقط - لأنه بيجلب ملفات البوت كلها
-    if (m.sender !== conn.user.jid && !m.isOwner && !m.isROwner) {
-        // اذا تبيه للكل، شل هذا الشرط
-        // return m.reply('❌ هذا الأمر للمالك فقط')
-    }
-
+    let isDelete = /^(حذفمجلد|حذف_مجلد|delfolder|deletefolder|حذف)$/i.test(command)
     let folders = getFolders()
     if (!folders.length) return m.reply('❌ ما لقيت أي مجلد')
-
     let input = (text || '').trim()
 
-    // 1️⃣ بدون رقم - يعرض كل المجلدات
+    // ===== ميزة الحذف =====
+    if (isDelete) {
+        if (!input) {
+            let list = folders.map((f, i) => `*${i + 1}.* 📁 *${f}*`).join('\n')
+            return m.reply(`*🗑️ حذف مجلد*\n\n${list}\n\n📌 للحذف اكتب:\n• ${usedPrefix}حذفمجلد 1\n• ${usedPrefix}حذفمجلد plugins`)
+        }
+        // تأكيد الحذف
+        if (input.startsWith('تأكيد')) {
+            let target = input.replace('تأكيد', '').trim()
+            let folderName = ''
+            if (!isNaN(target)) {
+                let num = parseInt(target)
+                if (num < 1 || num > folders.length) return m.reply('❌ رقم غلط')
+                folderName = folders[num - 1]
+            } else {
+                folderName = folders.find(f => f.toLowerCase() === target.toLowerCase()) || folders.find(f => f.toLowerCase().includes(target.toLowerCase()))
+                if (!folderName) return m.reply('❌ ما لقيت المجلد')
+            }
+            let folderPath = path.join(process.cwd(), folderName)
+            try {
+                fs.rmSync(folderPath, { recursive: true, force: true })
+                return m.reply(`✅ تم حذف المجلد بنجاح\n\n📁 المجلد: ${folderName}\n🗑️ انحذف نهائياً`)
+            } catch (e) {
+                return m.reply(`❌ فشل الحذف: ${e.message}`)
+            }
+        }
+        // اول مرة يطلب حذف - نطلب تأكيد
+        let folderName = ''
+        if (!isNaN(input)) {
+            let num = parseInt(input)
+            if (num < 1 || num > folders.length) return m.reply('❌ رقم غلط')
+            folderName = folders[num - 1]
+        } else {
+            folderName = folders.find(f => f.toLowerCase() === input.toLowerCase()) || folders.find(f => f.toLowerCase().includes(input.toLowerCase()))
+            if (!folderName) return m.reply(`❌ ما لقيت مجلد اسمه *${input}*`)
+        }
+        let folderPath = path.join(process.cwd(), folderName)
+        let size = formatBytes(getFolderSize(folderPath))
+        let files = countFiles(folderPath)
+        return m.reply(`⚠️ *تأكيد الحذف*\n\n📁 المجلد: ${folderName}\n📄 الملفات: ${files} ملف\n💾 الحجم: ${size}\n\n❌ *هذا الحذف نهائي وما يرجع!*\n\nللتأكيد اكتب:\n${usedPrefix}حذفمجلد تأكيد ${folderName}`)
+    }
+
+    // ===== ميزة الجلب - نفس الكود القديم =====
     if (!input) {
         let list = folders.map((f, i) => {
             let folderPath = path.join(process.cwd(), f)
@@ -109,90 +142,47 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             let files = countFiles(folderPath)
             return `*${i + 1}.* 📁 *${f}*\n   ├ 📄 الملفات: ${files} ملف\n   └ 💾 الحجم: ${size}`
         }).join('\n\n')
-
-        return m.reply(
-`*◇❐ ═━╾📁 ╼━═ ❐◇*
-
-  📁 *كل مجلدات البوت*
-  📊 العدد: ${folders.length} مجلد
-
-*◇❐ ═━╾📁 ╼━═ ❐◇*
-
-${list}
-
-*◇❐ ═━╾📁 ╼━═ ❐◇*
-
-  📌 *للجلب اكتب:*
-  • ${usedPrefix + command} 1 - يجلب المجلد رقم 1
-  • ${usedPrefix + command} 2 - يجلب المجلد رقم 2
-  • ${usedPrefix + command} plugins - يجلب بالاسم
-
-*◇❐ ═━╾📁 ╼━═ ❐◇*
-  𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓`
-        )
+        return m.reply(`*◇❐ ═━╾📁 ╼━═ ❐◇*\n\n  📁 *كل مجلدات البوت*\n  📊 العدد: ${folders.length} مجلد\n\n*◇❐ ═━╾📁 ╼━═ ❐◇*\n\n${list}\n\n*◇❐ ═━╾📁 ╼━═ ❐◇*\n\n  📌 *للجلب اكتب:*\n  • ${usedPrefix + command} 1\n  • ${usedPrefix + command} plugins\n  📌 *للحذف اكتب:*\n  • ${usedPrefix}حذفمجلد 1\n\n*◇❐ ═━╾📁 ╼━═ ❐◇*\n  𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓`)
     }
 
-    // 2️⃣ جلب مجلد برقم او بالاسم
     let folderName = ''
     if (!isNaN(input)) {
         let num = parseInt(input)
-        if (num < 1 || num > folders.length) {
-            return m.reply(`❌ ما فيه مجلد رقم ${num}\n\nالمجلدات من 1 لـ ${folders.length}\nاكتب ${usedPrefix + command} بدون رقم عشان تشوف القائمة`)
-        }
+        if (num < 1 || num > folders.length) return m.reply(`❌ ما فيه مجلد رقم ${num}`)
         folderName = folders[num - 1]
     } else {
-        // بحث بالاسم
-        folderName = folders.find(f => f.toLowerCase() === input.toLowerCase())
-            || folders.find(f => f.toLowerCase().includes(input.toLowerCase()))
-        if (!folderName) {
-            return m.reply(`❌ ما لقيت مجلد اسمه *${input}*\n\nاكتب ${usedPrefix + command} بدون رقم عشان تشوف القائمة`)
-        }
+        folderName = folders.find(f => f.toLowerCase() === input.toLowerCase()) || folders.find(f => f.toLowerCase().includes(input.toLowerCase()))
+        if (!folderName) return m.reply(`❌ ما لقيت مجلد اسمه *${input}*`)
     }
 
     let folderPath = path.join(process.cwd(), folderName)
     let size = getFolderSize(folderPath)
     let files = countFiles(folderPath)
+    if (size > 100 * 1024 * 1024) return m.reply(`⚠️ المجلد *${folderName}* كبير جداً: ${formatBytes(size)}`)
 
-    // اذا المجلد كبير فوق 100MB ننبهه
-    if (size > 100 * 1024 * 1024) {
-        return m.reply(`⚠️ المجلد *${folderName}* كبير جداً: ${formatBytes(size)}\n\nما اقدر ارسله في الواتساب، حجمه فوق 100MB`)
-    }
-
-    await m.reply(`⏳ *جاري ضغط المجلد...*\n\n📁 المجلد: ${folderName}\n📄 الملفات: ${files} ملف\n💾 الحجم: ${formatBytes(size)}\n\nانتظر شوي...`)
-
+    await m.reply(`⏳ *جاري ضغط المجلد...*\n\n📁 المجلد: ${folderName}\n📄 الملفات: ${files} ملف\n💾 الحجم: ${formatBytes(size)}`)
     try {
         let zipName = `${folderName}.zip`
-        let zipPath = path.join(process.cwd(), `tmp_${Date.now()}_${zipName}`)
-        // نتأكد مجلد tmp موجود
         if (!fs.existsSync(path.join(process.cwd(), 'tmp'))) {
             try { fs.mkdirSync(path.join(process.cwd(), 'tmp'), { recursive: true }) } catch {}
         }
-        zipPath = path.join(process.cwd(), 'tmp', zipName)
-
+        let zipPath = path.join(process.cwd(), 'tmp', zipName)
         await makeZip(folderName, folderPath, zipPath)
-
         let zipSize = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0
-
-        // ✅ نرسل المجلد كملف ZIP
         await conn.sendMessage(m.chat, {
             document: fs.readFileSync(zipPath),
             fileName: zipName,
             mimetype: 'application/zip',
-            caption: `*◇❐ ═━╾📁 ╼━═ ❐◇*\n\n  ✅ تم جلب المجلد بنجاح\n\n  📁 المجلد: ${folderName}\n  📄 الملفات: ${files} ملف\n  💾 الحجم الأصلي: ${formatBytes(size)}\n  📦 حجم ZIP: ${formatBytes(zipSize)}\n\n*◇❐ ═━╾📁 ╼━═ ❐◇*\n  𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓`
+            caption: `✅ تم جلب المجلد بنجاح\n\n📁 المجلد: ${folderName}\n📄 الملفات: ${files} ملف\n💾 الحجم الأصلي: ${formatBytes(size)}\n📦 حجم ZIP: ${formatBytes(zipSize)}`
         }, { quoted: m })
-
-        // نحذف ملف ZIP بعد الارسال عشان ما يمتلئ السيرفر
         try { fs.unlinkSync(zipPath) } catch {}
-        console.log(`[جلبمجلد] تم ارسال مجلد ${folderName} لـ ${m.sender}`)
-
     } catch (e) {
-        console.log('[جلبمجلد] خطأ:', e.message)
-        return m.reply(`❌ فشل جلب المجلد: ${e.message}\n\n💡 اذا طلع لك خطأ archiver، ثبتها:\n\`npm install archiver\``)
+        return m.reply(`❌ فشل جلب المجلد: ${e.message}`)
     }
 }
 
-handler.help = ['جلبمجلد']
+handler.help = ['جلبمجلد', 'حذفمجلد']
 handler.tags = ['owner']
-handler.command = /^(جلبمجلد|جلب_مجلد|getfolder|folder|مجلدات)$/i
+handler.command = /^(جلبمجلد|جلب_مجلد|getfolder|folder|مجلدات|حذفمجلد|حذف_مجلد|delfolder|deletefolder|حذف)$/i
 
 export default handler
