@@ -1,110 +1,26 @@
 // plugins/تاسيس.js
-// ✧ 𝐄𝐕𝐄𝐑𝐍𝐈𝐆𝐇𝐓 𝐁𝐎𝐓 - تأسيس مجموعة 👑
+// ✧ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓 - تأسيس مجموعة 👑
 
-// ═══════ عدّل هنا بس ═══════
-const MY_NUMBERS = ['9677xxxxxxxx'] // رقمك بصيغة دولية بدون +
-const MY_LIDS = [] // الـ LID حقك إذا تعرفه، مثال: '123456789012345'
-// ═══════════════════════════
+const MY_NUMBER = '967780023229' // ← غيره وحط رقمك هنا بدون +
 
 const box = (icon, lines) => {
     let body = lines.map(l => `*┃* ${l}`).join('\n')
     return `*◇❐ ═━╾ ${icon} ╼━═ ❐◇*\n${body}\n*◇❐ ═━╾ ${icon} ╼━═ ❐◇*`
 }
 
-const getOwners = () => {
-    let list = [...MY_NUMBERS]
-    try {
-        for (let v of (global.owner || [])) {
-            let num = String(Array.isArray(v) ? v[0] : v).replace(/[^0-9]/g, '')
-            if (num && !list.includes(num)) list.push(num)
-        }
-    } catch {}
-    return list
-}
+const getNumber = (jid) => String(jid || '').split('@')[0].replace(/[^0-9]/g, '')
 
-const toRealJid = async (conn, jid, chat) => {
-    let user = String(jid || '')
-    try {
-        if (user.endsWith('@lid') && conn.convertLidToRealJid) {
-            let real = String(await conn.convertLidToRealJid(user, chat))
-            if (real.endsWith('@s.whatsapp.net')) return real
-        }
-    } catch {}
-    return user
-}
+let handler = async (m, { conn, text, isOwner }) => {
+    // تحقق انك انت المالك - من الرقم او من isOwner حق index.js
+    let senderNum = getNumber(m.sender)
+    let isMe = isOwner || senderNum === MY_NUMBER
 
-const isMe = async (conn, raw, chat) => {
-    let rawId = String(raw || '').split('@')[0].replace(/[^0-9]/g, '')
-    if (MY_LIDS.includes(rawId)) return { yes: true, user: String(raw), number: rawId }
-
-    let user = await toRealJid(conn, raw, chat)
-    let number = user.split('@')[0].replace(/[^0-9]/g, '')
-    return { yes: getOwners().includes(number), user, number }
-}
-
-const tryPromote = async (conn, groupId, candidates) => {
-    for (let user of [...new Set(candidates.filter(Boolean))]) {
-        try {
-            let res = await conn.groupParticipantsUpdate(groupId, [user], 'promote')
-            let status = res?.[0]?.status
-            if (!status || status == 200) return user
-        } catch {}
-    }
-    return null
-}
-
-const registerListener = (conn) => {
-    if (!conn?.ev || conn._taseesListener) return
-    conn._taseesListener = true
-
-    conn.ev.on('group-participants.update', async (anu) => {
-        try {
-            if (anu.action !== 'add') return
-
-            for (let p of (anu.participants || [])) {
-                let raw = typeof p === 'string' ? p : (p.phoneNumber || p.id || p.jid || '')
-                if (!raw) continue
-
-                let me = await isMe(conn, raw, anu.id)
-                if (!me.yes) continue
-
-                // محاولة الرفع بالصيغتين: الرقم الحقيقي والـ LID
-                let promoted = await tryPromote(conn, anu.id, [me.user, raw])
-                if (!promoted) continue
-
-                await conn.sendMessage(anu.id, {
-                    text: box('👑', [
-                        `👑 ╎ تم رفع المطور مشرف`,
-                        `👤 ╎ @${me.number}`,
-                        `✨ ╎ أهلاً بك في مجموعتك.`
-                    ]),
-                    mentions: [promoted]
-                }).catch(() => {})
-            }
-        } catch (e) {
-            console.error('TASEES PROMOTE ERROR:', e)
-        }
-    })
-}
-
-const handler = async (m, { conn, text, isOwner }) => {
-    registerListener(conn)
-
-    const react = async (emoji) => {
-        try {
-            if (m.react) await m.react(emoji)
-            else await conn.sendMessage(m.chat, { react: { text: emoji, key: m.key } })
-        } catch {}
-    }
-
-    let meCheck = await isMe(conn, m.sender, m.chat)
-    if (!isOwner && !meCheck.yes) {
-        await react('🚫')
+    if (!isMe) {
+        if (m.react) await m.react('🚫').catch(() => {})
         return m.reply(box('🚫', [`🚫 ╎ الأمر ده للمطور فقط.`]))
     }
 
     if (!text?.trim()) {
-        await react('⚠️')
         return m.reply(box('⚠️', [
             `⚠️ ╎ اكتب اسم المجموعة.`,
             `📌 ╎ مثال: .تأسيس 𝐄𝐕𝐄𝐑𝐍𝐈𝐆𝐇𝐓`,
@@ -112,84 +28,84 @@ const handler = async (m, { conn, text, isOwner }) => {
         ]))
     }
 
-    // فصل الاسم عن الوصف إذا كتبت |
     let [rawName, ...descParts] = text.split('|')
     let groupName = rawName.trim().slice(0, 100)
     let groupDesc = descParts.join('|').trim()
 
+    if (!groupName) return m.reply('❌ اكتب اسم المجموعة')
+
     try {
-        await react('⏳')
+        if (m.react) await m.react('⏳').catch(() => {})
 
-        let me = meCheck.user
-        let isReal = me.endsWith('@s.whatsapp.net')
-        let group = null
-        let addedYou = false
+        // نجيب JID حقك الحقيقي
+        let myJid = MY_NUMBER + '@s.whatsapp.net'
+        let botJid = conn.user?.id || conn.user?.jid || ''
+        let botNum = getNumber(botJid)
 
-        if (isReal) {
-            try {
-                group = await conn.groupCreate(groupName, [me])
-                addedYou = true
-            } catch (e) {
-                console.error('CREATE WITH OWNER ERROR:', e?.message || e)
-            }
+        // اذا رقمك هو رقم البوت نفسه، نسوي مجموعة بلا اعضاء اضافيين
+        // اذا لا، نضيفك انت كمشارك
+        let participants = []
+        if (MY_NUMBER !== botNum) participants = [myJid]
+
+        // واتساب ما يقبل مجموعة فاضية، لازم عضو واحد على الاقل
+        // عشان كذا اذا انت هو البوت، نضيف رقمك انت كعضو وهمي وبعدين نحذفه
+        // الحل الافضل: نسويها فيك انت
+        let group
+        try {
+            group = await conn.groupCreate(groupName, participants)
+        } catch (e) {
+            // لو فشل لان المشاركين فاضيين، نجرب نضيف البوت نفسه
+            group = await conn.groupCreate(groupName, [botJid])
         }
 
-        if (!group) group = await conn.groupCreate(groupName, [])
-
-        if (!addedYou && isReal) {
+        // نضيفك اذا ما انضفت
+        let addedYou = participants.length > 0
+        if (!addedYou && MY_NUMBER !== botNum) {
             try {
-                let res = await conn.groupParticipantsUpdate(group.id, [me], 'add')
+                let res = await conn.groupParticipantsUpdate(group.id, [myJid], 'add')
                 addedYou = !res?.[0]?.status || res[0].status == 200
             } catch {}
         }
 
-        let promoted = addedYou
-            ? await tryPromote(conn, group.id, [me, m.sender])
-            : null
+        // نرفعك مشرف
+        let promoted = false
+        if (addedYou) {
+            try {
+                let res = await conn.groupParticipantsUpdate(group.id, [myJid], 'promote')
+                promoted = !res?.[0]?.status || res[0].status == 200
+            } catch {}
+        }
 
         if (groupDesc) {
             await conn.groupUpdateDescription(group.id, groupDesc).catch(() => {})
         }
 
-        // جلب الرابط مع إعادة محاولة
+        // جلب الرابط
         let link = null
         for (let i = 0; i < 3 && !link; i++) {
             try {
                 let code = await conn.groupInviteCode(group.id)
                 if (code) link = `https://chat.whatsapp.com/${code}`
             } catch {
-                await new Promise(r => setTimeout(r, 1500))
+                await new Promise(r => setTimeout(r, 1200))
             }
         }
 
-        // حفظ المجموعة في قاعدة البيانات إذا موجودة
-        try {
-            global.db.data.taseesGroups ||= {}
-            global.db.data.taseesGroups[group.id] = {
-                name: groupName,
-                link,
-                owner: me,
-                createdAt: Date.now()
-            }
-        } catch {}
-
-        await react('👑')
+        if (m.react) await m.react('👑').catch(() => {})
 
         await conn.sendMessage(m.chat, {
             text: box('👑', [
                 `👑 ╎ تم تأسيس المجموعة`,
                 `🏷️ ╎ الاسم: ${groupName}`,
-                link ? `🔗 ╎ الرابط: ${link}` : `🔗 ╎ تعذّر جلب الرابط، جرّب .رابط داخل المجموعة`,
-                promoted
-                    ? `✨ ╎ تمت إضافتك ورفعك مشرف.`
-                    : `✨ ╎ ادخل من الرابط وبيتم رفعك مشرف تلقائي.`
+                link ? `🔗 ╎ الرابط: ${link}` : `🔗 ╎ تعذر جلب الرابط، اكتب .رابط داخل المجموعة`,
+                promoted ? `✨ ╎ تمت إضافتك ورفعك مشرف.` : `✨ ╎ ادخل من الرابط.`
             ]),
             mentions: [m.sender]
         }, { quoted: m })
 
     } catch (e) {
         console.error('TASEES ERROR:', e)
-        await react('❌')
+        if (m.react) await m.react('❌').catch(() => {})
         return m.reply(box('❌', [
             `❌ ╎ فشل تأسيس المجموعة.`,
             `⚠️ ╎ السبب: ${e?.message || e}`
@@ -197,15 +113,8 @@ const handler = async (m, { conn, text, isOwner }) => {
     }
 }
 
-handler.all = async function (m, { conn } = {}) {
-    registerListener(conn || this)
-}
-
 handler.help = ['تأسيس']
 handler.tags = ['owner']
-handler.section = handler.section || handler.tags?.[0] || 'owner'
-handler.category = handler.category || handler.section
-handler.owner = true
 handler.command = /^(تأسيس|تاسيس|انشاء|إنشاء|create|creategroup)$/i
 
 export default handler
