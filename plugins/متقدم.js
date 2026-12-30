@@ -1,5 +1,5 @@
 // plugins/متقدم.js
-// ✧ القديم كان شغال - بس ضفت له fallback للجوال
+// ✧ القديم - شغال على الجوال والويب
 
 import fs from 'fs'
 import path from 'path'
@@ -27,38 +27,28 @@ function countFiles(dir) {
     return count
 }
 
-function getStructure() {
-    const entries = fs.readdirSync(ROOT, { withFileTypes: true })
-    const folders = entries.filter(d => d.isDirectory() && !EXCLUDE.has(d.name) && !d.name.startsWith('.')).map(d => d.name).sort()
-    let total = entries.filter(d => d.isFile()).length
-    const list = folders.map(name => {
-        const c = countFiles(path.join(ROOT, name))
-        total += c
-        return { name, count: c }
-    })
-    return { list, total, rootFiles: entries.filter(d => d.isFile()).length, foldersCount: folders.length }
-}
-
 let handler = async (m, { conn }) => {
-    const { list, total, rootFiles, foldersCount } = getStructure()
-    const plugins = list.find(f => f.name === 'plugins')?.count || 0
-
-    // ── النص العادي - للجوال اذا الـ rich ما اشتغل ──
-    const fallbackText =
-`❄️ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓
-👑 المطور: ${OWNER}
-
-📁 هيكل البوت
-${list.map(f => `📂 ${f.name} - ${f.count} ملف`).join('\n')}
-
-📄 handler.js | index.js
-📄 settings.js | package.json
-
-📊 المجموع: ${total} ملف في ${foldersCount} مجلد
-© جميع الحقوق محفوظة`
-
-    // ── 1. جرب الـ rich القديم - اللي كان شغال على الويب ──
     try {
+        await conn.sendMessage(m.chat, { react: { text: '✨', key: m.key } })
+
+        const entries = fs.readdirSync(ROOT, { withFileTypes: true })
+        const folders = entries.filter(d => d.isDirectory() && !EXCLUDE.has(d.name) && !d.name.startsWith('.')).map(d => d.name).sort()
+        let total = entries.filter(d => d.isFile()).length
+        const list = folders.map(name => {
+            const c = countFiles(path.join(ROOT, name))
+            total += c
+            return { name, count: c }
+        })
+        const rootFiles = entries.filter(d => d.isFile()).length
+        const plugins = list.find(f => f.name === 'plugins')?.count || 0
+
+        const botMeta = {
+            isForwarded: true,
+            forwardingScore: 1,
+            forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+            forwardOrigin: 4
+        }
+
         const richMessage = {
             richResponseMessage: {
                 messageType: 1,
@@ -74,46 +64,67 @@ ${list.map(f => `📂 ${f.name} - ${f.count} ملف`).join('\n')}
                         { items: ["📂 المجلد الرئيسي", `${rootFiles} ملف`], isHeading: false },
                         { items: ["📂 plugins", `${plugins} ملف`], isHeading: false },
                         ...list.filter(f => f.name !== 'plugins').map(f => ({ items: [`📂 ${f.name}`, `${f.count} ملف`], isHeading: false })),
-                        { items: ["📊 المجموع", `${total} ملف في ${foldersCount} مجلد`], isHeading: false }
+                        { items: ["📊 المجموع", `${total} ملف في ${folders.length} مجلد`], isHeading: false }
                     ]}},
                     { messageType: 4, tableMetadata: { title: "⚙️ الملفات الرئيسية", rows: [
                         { items: ["📄 handler.js", "معالج الأحداث"], isHeading: false },
                         { items: ["📄 index.js", "نقطة التشغيل"], isHeading: false },
                         { items: ["📄 settings.js", "الإعدادات"], isHeading: false },
-                        { items: ["📄 package.json", "الحزم"], isHeading: false }
+                        { items: ["📄 package.json", "الحزم والاعتماديات"], isHeading: false }
+                    ]}},
+                    { messageType: 4, tableMetadata: { title: "🌟 الميزات", rows: [
+                        { items: ["✅ سرعة خرافية"], isHeading: false },
+                        { items: ["✅ أوامر كثيرة ومتنوعة"], isHeading: false },
+                        { items: ["✅ ذكاء اصطناعي"], isHeading: false },
+                        { items: ["✅ تحميلات .. العاب .. ملصقات"], isHeading: false },
+                        { items: ["✅ تحديثات مستمرة"], isHeading: false },
+                        { items: ["✅ دعم سريع"], isHeading: false }
+                    ]}},
+                    { messageType: 4, tableMetadata: { title: "📊 الأوامر", rows: [
+                        { items: ["الأمر", "الوصف"], isHeading: true },
+                        { items: [".اوامر", "القائمة الرئيسية"], isHeading: false },
+                        { items: [".مجلد", "مجلدات البوت"], isHeading: false },
+                        { items: [".قسم", "أقسام البوت"], isHeading: false },
+                        { items: [".مانهوا", "بحث عن مانهوا"], isHeading: false },
+                        { items: [".كلود", "ذكاء Claude"], isHeading: false },
+                        { items: [".ملصقات", "صناعة ملصقات"], isHeading: false },
+                        { items: [".ستوري", "عرض الحالات"], isHeading: false }
                     ]}},
                     { messageType: 5, codeMetadata: { codeLanguage: "javascript", codeBlocks: [
                         { highlightType: 2, codeContent: 'const bot = {' },
                         { highlightType: 3, codeContent: '    name: "𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓",' },
                         { highlightType: 4, codeContent: `    owner: "${OWNER}",` },
                         { highlightType: 3, codeContent: `    files: ${total},` },
+                        { highlightType: 3, codeContent: '    status: "الأفضل",' },
                         { highlightType: 1, codeContent: '};' }
                     ]}},
                     { messageType: 4, tableMetadata: { title: "© الحقوق", rows: [
                         { items: [`👑 المطور: ${OWNER}`], isHeading: false },
                         { items: ["⚡ 𝐀𝐑𝐓𝐇𝐔𝐑 𝐁𝐎𝐓"], isHeading: false },
                         { items: ["© جميع الحقوق محفوظة"], isHeading: false },
-                        { items: ["🚫 يمنع النسخ بدون إذن"], isHeading: false }
+                        { items: ["🚫 يمنع النسخ بدون إذن"], isHeading: false },
+                        { items: ["💎 شكراً لاستخدامك البوت"], isHeading: false }
                     ]}}
-                ]
+                ],
+                contextInfo: botMeta
             }
         }
 
-        const msg = await generateWAMessageFromContent(m.chat, { botForwardedMessage: { message: richMessage } }, {
-            senderId: conn.user.id, userJid: conn.user.id, messageId: generateMessageIDV2(conn.user.id)
+        const msg = await generateWAMessageFromContent(m.chat, {
+            botForwardedMessage: { message: richMessage }
+        }, {
+            senderId: conn.user.id,
+            userJid: conn.user.id,
+            messageId: generateMessageIDV2(conn.user.id)
         })
+
         await conn.relayMessage(m.chat, msg.message, { messageId: msg.key.id })
-        return // اذا نجح خلاص لا ترسل الثاني
+        await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
 
-    } catch (e) {
-        console.log('Rich ما اشتغل، برسل العادي:', e.message)
+    } catch (err) {
+        console.error("[ARTHUR BOT-Meta]", err)
+        await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
     }
-
-    // ── 2. اذا الـ rich ما اشتغل - ارسل صورة + جدول عادي - يشتغل على كل الجوالات ──
-    await conn.sendMessage(m.chat, {
-        image: { url: IMAGE_URL },
-        caption: fallbackText
-    }, { quoted: m })
 }
 
 handler.help = ['متقدم']
